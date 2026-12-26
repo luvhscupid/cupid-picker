@@ -1,0 +1,56 @@
+<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      TextElement.Foreground="{DynamicResource Text}" TextElement.FontFamily="Segoe UI Variable Text, Segoe UI">
+  <Grid.Resources>
+    <Style TargetType="ListBoxItem">
+      <Setter Property="Height" Value="56"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="AutomationProperties.Name" Value="{Binding Label}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ListBoxItem">
+            <DockPanel Background="Transparent">
+              <Image Source="{Binding Icon}" Width="38" Height="38" Margin="14,0,14,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+              <TextBlock Text="{Binding Label}" FontSize="16" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,14,0"/>
+            </DockPanel>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="ScrollBar">
+      <Setter Property="Width" Value="8"/>
+      <Setter Property="MinWidth" Value="8"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ScrollBar">
+            <Track x:Name="PART_Track" IsDirectionReversed="True">
+              <Track.Thumb>
+                <Thumb MinHeight="36">
+                  <Thumb.Template>
+                    <ControlTemplate TargetType="Thumb">
+                      <Border Background="{DynamicResource Text}" Opacity="0.45" CornerRadius="3" Margin="1,0"/>
+                    </ControlTemplate>
+                  </Thumb.Template>
+                </Thumb>
+              </Track.Thumb>
+            </Track>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </Grid.Resources>
+  <Grid.RowDefinitions>
+    <RowDefinition Height="60"/>
+    <RowDefinition/>
+    <RowDefinition Height="32"/>
+  </Grid.RowDefinitions>
+  <TextBlock x:Name="Hint" Text="Search apps" FontSize="19" Opacity="0.82" Margin="28,0" VerticalAlignment="Center"/>
+  <TextBox x:Name="Search" FontSize="19" Margin="26,0" VerticalContentAlignment="Center" Background="Transparent" BorderThickness="0"
+           Foreground="{DynamicResource Text}" CaretBrush="{DynamicResource Text}" AutomationProperties.Name="Search apps"/>
+  <Canvas x:Name="Track" Grid.Row="1" Margin="14,0" ClipToBounds="True">
+    <Border x:Name="Droplet" Width="580" CornerRadius="18" Background="{DynamicResource Drop}" BorderBrush="{DynamicResource DropRim}" BorderThickness="1"/>
+  </Canvas>
+  <ListBox x:Name="List" Grid.Row="1" Margin="14,0,6,0" Background="Transparent" BorderThickness="0" Padding="0" Focusable="False"
+           Foreground="{DynamicResource Text}" HorizontalContentAlignment="Stretch" AutomationProperties.Name="Apps"
+           ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.ScrollUnit="Pixel"/>
+  <TextBlock x:Name="Status" Grid.Row="2" FontSize="13" Opacity="0.82" Margin="28,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+</Grid>

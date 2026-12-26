@@ -1,4 +1,4 @@
-// cupid-evo: Ctrl+Alt+P shows a list of every installed app. Type to narrow it, Enter opens, Esc hides.
+// cupid-evo: a tap on the Windows key (or Ctrl+Alt+P) shows a list of every installed app. Type to narrow it, Enter opens, Esc hides.
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -19,11 +19,13 @@ using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.Windows.Media.Media3D;
 using System.Windows.Shapes;
+using System.Windows.Threading;
 using Forms = System.Windows.Forms;
 
 class AppEntry : INotifyPropertyChanged
 {
-    public string Name, Id;
+    public string Name, Id, Target; // Target is what Windows opens
+    public bool Shortcut;            // found by Everything; shown only while typing
     public string Label { get; set; }
     public ImageSource Icon { get; private set; }
     public event PropertyChangedEventHandler PropertyChanged;
@@ -48,14 +50,14 @@ static class Icons
     [DllImport("gdi32.dll")] public static extern bool DeleteObject(IntPtr handle);
 
     // Null when Windows has no icon for the app; the row then shows only its name.
-    public static ImageSource Load(string id)
+    public static ImageSource Load(string target)
     {
         const int iconOnly = 4;
         IntPtr bitmap = IntPtr.Zero;
         try
         {
             IShellItemImageFactory item;
-            SHCreateItemFromParsingName("shell:AppsFolder\\" + id, IntPtr.Zero, typeof(IShellItemImageFactory).GUID, out item);
+            SHCreateItemFromParsingName(target, IntPtr.Zero, typeof(IShellItemImageFactory).GUID, out item);
             if (item.GetImage(new IconSize { Width = 64, Height = 64 }, iconOnly, out bitmap) != 0) return null;
             return ToImage(bitmap);
         }
@@ -145,28 +147,61 @@ static class Apps
         dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application"));
         var found = new List<AppEntry>();
         foreach (dynamic item in shell.NameSpace("shell:AppsFolder").Items())
-            found.Add(new AppEntry { Name = (string)item.Name, Id = (string)item.Path });
+            found.Add(new AppEntry { Name = (string)item.Name, Id = (string)item.Path, Target = "shell:AppsFolder\\" + item.Path });
 
         var apps = found.GroupBy(a => a.Name + "\t" + a.Id).Select(g => g.First())
             .OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
         foreach (var sameName in apps.GroupBy(a => a.Name))
             foreach (var app in sameName)
                 app.Label = sameName.Count() > 1 ? app.Name + "  (" + app.Id + ")" : app.Name;
+        apps.AddRange(FindShortcuts(apps));
         return apps;
+    }
+
+    // Asks Everything for every shortcut on the PC that isn't an app already. What the user types is never passed on.
+    // Without Everything, or with it not running, the list simply has no extra shortcuts.
+    static List<AppEntry> FindShortcuts(List<AppEntry> apps)
+    {
+        const string query = "ext:lnk !\"\\Microsoft\\Windows\\Recent\\\" !\"\\$Recycle.Bin\\\" !\"C:\\Windows\\\" !\"C:\\Users\\Default\\\" " +
+            "!\"\\WinSxS\\\" !\"\\AppData\\Local\\Temp\\\"";
+        var command = new ProcessStartInfo("cmd.exe", "/d /c chcp 65001>nul & es.exe " + query + " 2>nul")
+        {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true,
+            StandardOutputEncoding = System.Text.Encoding.UTF8,
+            WorkingDirectory = Environment.SystemDirectory
+        };
+        string output;
+        using (var process = Process.Start(command))
+        {
+            output = process.StandardOutput.ReadToEnd();
+            process.WaitForExit();
+            if (process.ExitCode != 0) return new List<AppEntry>();
+        }
+
+        var known = new HashSet<string>(apps.Select(a => a.Name), StringComparer.CurrentCultureIgnoreCase);
+        var shortcuts = new List<AppEntry>();
+        foreach (var path in output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).OrderBy(p => p, StringComparer.CurrentCultureIgnoreCase))
+        {
+            string name = System.IO.Path.GetFileNameWithoutExtension(path);
+            string label = name + "  (" + System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(path)) + ")";
+            if (known.Contains(name) || name.StartsWith("uninstall", StringComparison.OrdinalIgnoreCase) || !known.Add(label)) continue;
+            shortcuts.Add(new AppEntry { Name = name, Id = path, Target = path, Label = label, Shortcut = true });
+        }
+        return shortcuts;
     }
 
     public static void Open(AppEntry app)
     {
-        using (Process.Start(new ProcessStartInfo("shell:AppsFolder\\" + app.Id) { UseShellExecute = true })) { }
+        using (Process.Start(new ProcessStartInfo(app.Target) { UseShellExecute = true })) { }
     }
 
     public static List<AppEntry> Search(IEnumerable<AppEntry> apps, string text)
     {
         text = text.Trim();
-        if (text == "") return apps.ToList();
+        if (text == "") return apps.Where(a => !a.Shortcut).ToList();
         // OrderBy keeps the alphabetical order inside each rank.
         return apps.Select(a => new { App = a, Rank = Rank(a.Name, text) })
-            .Where(x => x.Rank < NoMatch).OrderBy(x => x.Rank).Select(x => x.App).ToList();
+            .Where(x => x.Rank < NoMatch).OrderBy(x => x.Rank).ThenBy(x => x.App.Shortcut).Select(x => x.App).ToList();
     }
 
     const int NoMatch = 9;
@@ -191,6 +226,27 @@ static class Apps
         return name.IndexOf(text, any) >= 0 ? 4 : NoMatch;
     }
 
+    static bool ShortcutsOnlyWhenTyping()
+    {
+        var both = new[] { new AppEntry { Name = "Game", Shortcut = true }, new AppEntry { Name = "Games" }, new AppEntry { Name = "Gamma" } };
+        return Search(both, "").Count == 2 && string.Join("|", Search(both, "ga").Select(a => a.Name)) == "Games|Gamma|Game";
+    }
+
+    static bool LoneTaps()
+    {
+        const uint win = 0x5B, e = 0x45, l = 0x4C;
+        var keys = new LoneTap();
+        bool tap = !keys.Key(win, true, 0, false) && !keys.Key(win, true, 500, false) && keys.Key(win, false, 550, false);
+        bool second = !keys.Key(win, true, 600, false) && keys.Key(win, false, 650, false);
+        bool withE = !keys.Key(win, true, 1000, false) && !keys.Key(e, true, 1050, false) && !keys.Key(e, false, 1090, false) && !keys.Key(win, false, 1100, false);
+        bool withCtrl = !keys.Key(win, true, 2000, true) && !keys.Key(win, false, 2050, true);
+        // Win+L locks the PC before the release is seen; the first tap after unlocking must still count.
+        keys.Key(win, true, 3000, false);
+        keys.Key(l, true, 3050, false);
+        bool afterLock = !keys.Key(win, true, 60000, false) && keys.Key(win, false, 60050, false);
+        return tap && second && withE && withCtrl && afterLock;
+    }
+
     static bool SpringSettles()
     {
         var spring = new Spring { Target = 100 };
@@ -211,15 +267,131 @@ static class Apps
             && find("code vis") == "Visual Studio Code"
             && find("vsc") == "Visual Studio Code"
             && find("zzz") == ""
-            && SpringSettles();
+            && ShortcutsOnlyWhenTyping() && LoneTaps() && SpringSettles();
+    }
+}
+
+// Tells a tap on the Windows key alone from the same key used in a combination.
+class LoneTap
+{
+    bool held, alone;
+    uint lastDown;
+
+    // True when this key event is the release that ends a lone tap. Time is in milliseconds.
+    public bool Key(uint key, bool down, uint time, bool otherModifier)
+    {
+        bool win = key == 0x5B || key == 0x5C;
+        if (!win)
+        {
+            if (down) alone = false;
+            return false;
+        }
+        if (down)
+        {
+            // A held key repeats at least once a second; after a longer gap its release was missed.
+            if (!held || time - lastDown > 1100) alone = !otherModifier;
+            held = true;
+            lastDown = time;
+            return false;
+        }
+        bool tapped = held && alone;
+        held = alone = false;
+        return tapped;
+    }
+}
+
+// Watches the Windows key. Nothing is stored, and every key except the release of a lone tap passes through untouched.
+class WindowsKey
+{
+    public const uint MaskKey = 0xE8; // a code no keyboard uses
+    static readonly IntPtr mine = (IntPtr)0x45564F; // marks the keys sent below, so the hook lets them pass
+
+    delegate IntPtr HookProc(int code, IntPtr message, ref KeyInfo info);
+    [StructLayout(LayoutKind.Sequential)] struct KeyInfo { public uint Key, Scan, Flags, Time; public IntPtr Extra; }
+    [StructLayout(LayoutKind.Sequential)] struct KeyInput { public ushort Key, Scan; public uint Flags, Time; public IntPtr Extra; public long Unused; }
+    [StructLayout(LayoutKind.Sequential)] struct Input { public IntPtr Type; public KeyInput Key; } // IntPtr: 4 bytes plus padding on 64-bit
+
+    [DllImport("user32.dll", SetLastError = true)] static extern IntPtr SetWindowsHookEx(int kind, HookProc proc, IntPtr module, uint thread);
+    [DllImport("user32.dll")] static extern bool UnhookWindowsHookEx(IntPtr hook);
+    [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr message, ref KeyInfo info);
+    [DllImport("user32.dll")] static extern uint SendInput(uint count, Input[] inputs, int size);
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
+    [DllImport("user32.dll")] static extern bool IsHungAppWindow(IntPtr window);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandle(string name);
+
+    public volatile bool Enabled = true;
+    readonly IntPtr window;
+    readonly HookProc proc;
+    readonly LoneTap taps = new LoneTap();
+    Dispatcher dispatcher;
+    IntPtr hook;
+
+    public WindowsKey(IntPtr window)
+    {
+        this.window = window;
+        proc = OnKey;
+        // Its own thread: Windows drops a hook that answers slowly, and drawing must not delay typing.
+        var thread = new Thread(Run) { IsBackground = true, Priority = ThreadPriority.Highest };
+        thread.Start();
+    }
+
+    void Run()
+    {
+        dispatcher = Dispatcher.CurrentDispatcher;
+        Install();
+        // Windows can drop a hook without saying so, for example during sleep.
+        var renew = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
+        renew.Tick += delegate { if (!IsDown(0x5B) && !IsDown(0x5C)) Install(); };
+        renew.Start();
+        Dispatcher.Run();
+    }
+
+    void Install()
+    {
+        const int keyboard = 13;
+        var old = hook;
+        hook = SetWindowsHookEx(keyboard, proc, GetModuleHandle(null), 0);
+        if (old != IntPtr.Zero) UnhookWindowsHookEx(old);
+    }
+
+    static bool IsDown(int key) { return GetAsyncKeyState(key) < 0; }
+
+    IntPtr OnKey(int code, IntPtr message, ref KeyInfo info)
+    {
+        const uint released = 0x80;
+        if (code >= 0 && info.Extra != mine)
+        {
+            bool modifier = IsDown(0x10) || IsDown(0x11) || IsDown(0x12); // Shift, Ctrl, Alt
+            if (taps.Key(info.Key, (info.Flags & released) == 0, info.Time, modifier) && Enabled && !IsHungAppWindow(window))
+            {
+                ushort key = (ushort)info.Key;
+                dispatcher.BeginInvoke(new Action(() => FinishTap(key))); // after this call returns, or the order is lost
+                return (IntPtr)1;
+            }
+        }
+        return CallNextHookEx(hook, code, message, ref info);
+    }
+
+    // The mask key makes this a combination, so Start stays closed. It is also a registered shortcut
+    // of the picker, and only a registered shortcut gives a program the right to come to the front.
+    static void FinishTap(ushort winKey)
+    {
+        const uint up = 2, extended = 1;
+        var inputs = new[] { Press((ushort)MaskKey, 0), Press((ushort)MaskKey, up), Press(winKey, up | extended) };
+        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(Input)));
+    }
+
+    static Input Press(ushort key, uint flags)
+    {
+        return new Input { Type = (IntPtr)1, Key = new KeyInput { Key = key, Flags = flags, Extra = mine } };
     }
 }
 
 class Picker : Window
 {
     const string Shortcut = "Ctrl+Alt+P";
-    const int HotkeyId = 1, WmHotkey = 0x0312;
-    const uint CtrlAltNoRepeat = 0x4003, KeyP = 0x50;
+    const int HotkeyId = 1, WindowsKeyId = 2, WmHotkey = 0x0312;
+    const uint CtrlAltNoRepeat = 0x4003, WinNoRepeat = 0x4008, KeyP = 0x50;
 
     [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr window, int id, uint modifiers, uint key);
     [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr window, int id);
@@ -244,7 +416,7 @@ class Picker : Window
     readonly Dictionary<string, ImageSource> icons = new Dictionary<string, ImageSource>(); // used by the loading thread only
 
     List<AppEntry> apps = new List<AppEntry>();
-    string message = "Loading apps...";
+    string message = "Loading apps... ", shownBy = Shortcut;
     bool loading, open, typed, moving;
     double height = FullHeight, sinceOpen;
     TimeSpan lastFrame;
@@ -301,7 +473,15 @@ class Picker : Window
     }
 
     public bool TakeShortcut() { return RegisterHotKey(handle, HotkeyId, CtrlAltNoRepeat, KeyP); }
-    public void ReleaseShortcut() { UnregisterHotKey(handle, HotkeyId); }
+    // Null if another program already uses the same trick; Ctrl+Alt+P works either way.
+    public WindowsKey TakeWindowsKey()
+    {
+        if (!RegisterHotKey(handle, WindowsKeyId, WinNoRepeat, WindowsKey.MaskKey)) return null;
+        shownBy = "Windows key or " + Shortcut;
+        return new WindowsKey(handle);
+    }
+
+    public void ReleaseShortcuts() { UnregisterHotKey(handle, HotkeyId); UnregisterHotKey(handle, WindowsKeyId); }
 
     IntPtr OnMessage(IntPtr window, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
@@ -547,7 +727,7 @@ class Picker : Window
                 foreach (var app in fresh)
                     if (!icons.ContainsKey(app.Id))
                     {
-                        var icon = icons[app.Id] = Icons.Load(app.Id);
+                        var icon = icons[app.Id] = Icons.Load(app.Target);
                         var ready = app;
                         Dispatcher.BeginInvoke(new Action(() => ready.SetIcon(icon)));
                     }
@@ -560,7 +740,7 @@ class Picker : Window
 
     void UseApps(List<AppEntry> fresh, string error)
     {
-        message = error == null ? null : "Could not read the app list: " + error;
+        message = error == null ? null : "Could not read the app list: " + error + " ";
         // Usually nothing changed; leaving the list alone keeps the opening smooth.
         if (fresh == null || fresh.Select(a => a.Id + a.Name).SequenceEqual(apps.Select(a => a.Id + a.Name))) { ShowStatus(); return; }
         bool firstTime = apps.Count == 0;
@@ -585,7 +765,7 @@ class Picker : Window
     void ShowStatus()
     {
         status.Text = message ?? (list.Items.Count == 0 ? "No app matches. " : list.Items.Count + (list.Items.Count == 1 ? " app. " : " apps. ")) +
-            "cupid-evo is running: " + Shortcut + " shows it, Enter opens, Esc hides.";
+            "cupid-evo is running: " + shownBy + " shows it, Enter opens, Esc hides.";
     }
 
     void Select(int index)
@@ -672,10 +852,14 @@ static class Program
             using (var tray = new Forms.NotifyIcon())
             {
                 tray.Icon = System.Drawing.SystemIcons.Application;
-                tray.Text = "cupid-evo is running (Ctrl+Alt+P)";
+                tray.Text = "cupid-evo is running";
+                var windowsKey = picker.TakeWindowsKey();
+                var useKey = new Forms.MenuItem("Use the Windows key") { Checked = windowsKey != null, Enabled = windowsKey != null };
+                useKey.Click += delegate { windowsKey.Enabled = useKey.Checked = !useKey.Checked; };
                 tray.ContextMenu = new Forms.ContextMenu(new[]
                 {
                     new Forms.MenuItem("Show apps", delegate { picker.ShowPicker(); }),
+                    useKey,
                     new Forms.MenuItem("Quit", delegate { app.Shutdown(); })
                 });
                 tray.MouseClick += (s, e) => { if (e.Button == Forms.MouseButtons.Left) picker.ShowPicker(); };
@@ -687,7 +871,7 @@ static class Program
                 app.Run();
                 tray.Visible = false;
             }
-            picker.ReleaseShortcut();
+            picker.ReleaseShortcuts();
             return 0;
         }
     }

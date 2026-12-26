@@ -6,7 +6,9 @@ Press a key, get a list of every app on the PC (Store apps too), type to narrow 
 2. Tap the **Windows key** any time to show the list; tap it again to close it. **Ctrl+Alt+P** shows it too.
 3. Type, use the arrows if needed, then press Enter to open, or click a row. Esc or a click on another window closes the list.
 
-To quit, right-click the cupid-evo icon in the tray (it may be behind the `^` arrow). It does not start with Windows yet.
+To quit, right-click the cupid-evo icon in the tray (it may be behind the `^` arrow).
+
+To start it with Windows, tick "Start with Windows" in the tray menu; untick it to stop that. It then starts quietly, without showing the list. If you move the folder, start cupid-evo there once and tick it again.
 
 ## The Windows key
 Only a tap on its own opens the list. Win+E, Win+D and the other combinations still go to Windows.
@@ -22,4 +24,4 @@ The glass is a still picture of the screen behind the list, taken as it opens an
 It follows Windows' light or dark app mode, and turns plain when transparency is off or a contrast theme is on. The motion stops when Windows' animation effects are off.
 
 ## Not there yet
-Searching files, and starting with Windows.
+Searching files.

@@ -20,6 +20,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Media.Media3D;
 using System.Windows.Shapes;
 using System.Windows.Threading;
+using Microsoft.Win32;
 using Forms = System.Windows.Forms;
 
 class AppEntry : INotifyPropertyChanged
@@ -710,7 +711,7 @@ class Picker : Window
     }
 
     // Reading the apps takes about a second, so the window shows first and the list catches up.
-    void Reload()
+    public void Reload()
     {
         if (loading) return;
         loading = true;
@@ -821,6 +822,40 @@ class Picker : Window
     }
 }
 
+// The entry in this Windows account's own startup list, the one Task Manager and Settings show.
+static class StartWithWindows
+{
+    public const string Quietly = "--startup";
+    const string Name = "cupid-evo";
+    const string Run = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run";
+    const string Switches = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+
+    static string Command { get { return "\"" + Assembly.GetExecutingAssembly().Location + "\" " + Quietly; } }
+
+    public static bool Enabled
+    {
+        get
+        {
+            // Task Manager and Settings keep their own switch beside the entry; an odd first byte means off.
+            var off = Registry.GetValue(Switches, Name, null) as byte[];
+            return Command.Equals(Registry.GetValue(Run, Name, null) as string, StringComparison.OrdinalIgnoreCase)
+                && (off == null || off.Length == 0 || off[0] % 2 == 0);
+        }
+        set
+        {
+            if (value) Registry.SetValue(Run, Name, Command);
+            else Forget(Run);
+            Forget(Switches);
+        }
+    }
+
+    static void Forget(string key)
+    {
+        using (var open = Registry.CurrentUser.OpenSubKey(key.Substring(key.IndexOf('\\') + 1), true))
+            if (open != null) open.DeleteValue(Name, false);
+    }
+}
+
 static class Program
 {
     [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int processId);
@@ -830,11 +865,13 @@ static class Program
     {
         if (args.Contains("--test")) return Apps.SelfTest() ? 0 : 1;
 
+        bool quiet = args.Contains(StartWithWindows.Quietly);
         bool first;
         using (var showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, "Local\\cupid-evo-show", out first))
         {
             if (!first)
             {
+                if (quiet) return 0;
                 // Already running: ask that copy to show its list.
                 AllowSetForegroundWindow(-1);
                 showSignal.Set();
@@ -856,18 +893,27 @@ static class Program
                 var windowsKey = picker.TakeWindowsKey();
                 var useKey = new Forms.MenuItem("Use the Windows key") { Checked = windowsKey != null, Enabled = windowsKey != null };
                 useKey.Click += delegate { windowsKey.Enabled = useKey.Checked = !useKey.Checked; };
+                var startUp = new Forms.MenuItem("Start with Windows");
+                startUp.Click += delegate
+                {
+                    try { StartWithWindows.Enabled = !startUp.Checked; }
+                    catch (Exception e) { MessageBox.Show("Could not change it: " + e.Message, "cupid-evo"); }
+                };
                 tray.ContextMenu = new Forms.ContextMenu(new[]
                 {
                     new Forms.MenuItem("Show apps", delegate { picker.ShowPicker(); }),
                     useKey,
+                    startUp,
                     new Forms.MenuItem("Quit", delegate { app.Shutdown(); })
                 });
+                tray.ContextMenu.Popup += delegate { startUp.Checked = StartWithWindows.Enabled; };
                 tray.MouseClick += (s, e) => { if (e.Button == Forms.MouseButtons.Left) picker.ShowPicker(); };
                 tray.Visible = true;
 
                 ThreadPool.RegisterWaitForSingleObject(showSignal,
                     delegate { app.Dispatcher.BeginInvoke(new Action(picker.ShowPicker)); }, null, -1, false);
-                app.Dispatcher.BeginInvoke(new Action(picker.ShowPicker));
+                // Started by Windows: stay out of the way, but have the apps ready for the first press.
+                app.Dispatcher.BeginInvoke(quiet ? new Action(picker.Reload) : picker.ShowPicker);
                 app.Run();
                 tray.Visible = false;
             }

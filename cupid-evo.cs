@@ -33,7 +33,8 @@ class AppEntry : INotifyPropertyChanged
     public string Category;          // where the rules put it
     public string Group { get; set; } // where the grid shows it
     public DateTime Installed;       // MinValue: not known
-    public AppEntry Twin;            // the same app in the Newest group
+    public AppEntry Twin;            // the same app in the Newest or Pinned group; that one may have a twin too
+    public bool Extra;               // is such a twin
     public string Label { get; set; }
     public ImageSource Icon { get; private set; }
     public event PropertyChangedEventHandler PropertyChanged;
@@ -43,6 +44,7 @@ class AppEntry : INotifyPropertyChanged
     {
         Twin = (AppEntry)MemberwiseClone();
         Twin.PropertyChanged = null;
+        Twin.Extra = true;
         return Twin;
     }
 
@@ -293,17 +295,22 @@ static class Apps
         using (Process.Start(new ProcessStartInfo(app.Target) { UseShellExecute = true })) { }
     }
 
-    public const string Newest = "Newest";
+    public const string Pinned = "Pinned", Newest = "Newest";
+    public static bool FillsItself(string group) { return group == Pinned || group == Newest; }
     const int NewestCount = 7; // one line at the standard size
 
     // What the grid shows: the newest apps, then group by group, the user's own order first, then alphabetical.
-    public static List<AppEntry> Home(IEnumerable<AppEntry> apps, bool showHidden, Arrangement order)
+    public static List<AppEntry> Home(IEnumerable<AppEntry> apps, bool showHidden, Arrangement order, IEnumerable<string> pins = null)
     {
+        foreach (var app in apps) app.Twin = null;
         var shown = apps.Where(a => !a.Shortcut && (showHidden || !a.Hidden)).ToList();
         foreach (var app in shown) app.Group = order.GroupOf(app);
         var newest = shown.Where(a => a.Installed != DateTime.MinValue).OrderByDescending(a => a.Installed).Take(NewestCount).Select(a => a.Copy()).ToList();
         foreach (var app in newest) app.Group = Newest;
-        return newest.Concat(shown.OrderBy(a => Categories.Order(a.Group)).ThenBy(a => order.PlaceOf(a))).ToList();
+        // A pinned shortcut that only Everything knows shows here too.
+        var pinned = (pins ?? new string[0]).Select(id => apps.FirstOrDefault(a => a.Id == id && (showHidden || !a.Hidden))).Where(a => a != null).Select(a => a.Copy()).ToList();
+        foreach (var app in pinned) app.Group = Pinned;
+        return pinned.Concat(newest).Concat(shown.OrderBy(a => Categories.Order(a.Group)).ThenBy(a => order.PlaceOf(a))).ToList();
     }
 
     public static List<AppEntry> Search(IEnumerable<AppEntry> apps, string text, History history)
@@ -427,7 +434,7 @@ static class Apps
             && find("code vis") == "Visual Studio Code"
             && find("vsc") == "Visual Studio Code"
             && find("zzz") == ""
-            && ShortcutsOnlyWhenTyping() && NewestFirst() && Favorites() && Settings.SelfTest() && Arrangement.SelfTest() && Categories.SelfTest() && GridSteps() && LoneTaps() && SpringSettles();
+            && ShortcutsOnlyWhenTyping() && NewestFirst() && Favorites() && Settings.SelfTest() && Arrangement.SelfTest() && Pins.SelfTest() && Categories.SelfTest() && GridSteps() && LoneTaps() && SpringSettles();
     }
 }
 
@@ -513,6 +520,42 @@ class Settings
             bool saved = fresh.Columns(620) == 6 && fresh.Save() && new Settings(file).Values.SequenceEqual(fresh.Values);
             File.WriteAllText(file, "size=4000\nspeed=x\nnonsense");
             return designed && saved && new Settings(file).Values.SequenceEqual(Standard);
+        }
+        finally { File.Delete(file); }
+    }
+}
+
+// The apps the user pinned, in the order they were pinned. One that is uninstalled keeps its pin for when it comes back.
+class Pins
+{
+    readonly string file;
+    public readonly List<string> Ids;
+
+    public Pins(string file) { this.file = file; Ids = Store.Read(file).Where(id => id != "").Distinct().ToList(); }
+
+    // False when it could not be saved; it counts until cupid-evo stops.
+    public bool Toggle(string id)
+    {
+        if (!Ids.Remove(id)) Ids.Add(id);
+        return Store.Write(file, Ids);
+    }
+
+    public static bool SelfTest()
+    {
+        string file = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "cupid-evo-test-" + Guid.NewGuid().ToString("N") + ".txt");
+        try
+        {
+            var apps = "abc".Select(c => new AppEntry { Name = c.ToString(), Id = c.ToString(), Category = "Work" }).ToList();
+            apps[0].Installed = new DateTime(2026, 1, 1);
+            apps[2].Shortcut = true;
+            Func<string> show = () => string.Join(" ", Apps.Home(apps, false, new Arrangement(null), new Pins(file).Ids).Select(a => a.Group[0] + a.Name));
+            bool none = show() == "Na Wa Wb";
+            bool saved = new Pins(file).Toggle("c") && new Pins(file).Toggle("gone") && new Pins(file).Toggle("a");
+            bool shown = show() == "Pc Pa Na Wa Wb"; // and the shortcut stays out of the other groups
+            int told = 0;
+            foreach (var app in Apps.Home(apps, false, new Arrangement(null), new Pins(file).Ids).Where(a => a.Id == "a")) app.PropertyChanged += delegate { told++; };
+            apps[0].SetIcon(null);
+            return none && saved && shown && told == 3 && new Pins(file).Toggle("c") && show() == "Pa Na Wa Wb";
         }
         finally { File.Delete(file); }
     }
@@ -890,6 +933,7 @@ class Picker : Window
     readonly FrameworkElement ask, marker;
     readonly Image ghost;
     Arrangement order;
+    readonly Pins pins;
     bool unsaved, dragging;
     AppEntry grabbed;     // pressed or being dragged
     Point pressedAt;
@@ -927,8 +971,9 @@ class Picker : Window
     Point lastMouse;
     Spring left, top, right, bottom, glide;
 
-    public Picker(History history, string settingsFile, string orderFile)
+    public Picker(History history, string settingsFile, string orderFile, string pinsFile)
     {
+        pins = new Pins(pinsFile);
         this.orderFile = orderFile;
         order = new Arrangement(orderFile);
         this.history = history;
@@ -1006,6 +1051,13 @@ class Picker : Window
                 pressedAt = e.GetPosition(tiles);
             };
             each.PreviewMouseMove += OnListMouseMove;
+            each.PreviewMouseRightButtonUp += (s, e) =>
+            {
+                var row = RowUnder(e.OriginalSource);
+                if (row == null || dragging) return;
+                row.IsSelected = true;
+                TogglePin();
+            };
             each.PreviewMouseLeftButtonUp += (s, e) =>
             {
                 var row = RowUnder(e.OriginalSource);
@@ -1512,7 +1564,7 @@ class Picker : Window
             waitingChip = index;
             if (index < 0) return;
             dropGroup = ((dynamic)chip.Content).Name;
-            if (dropGroup == Apps.Newest) dropGroup = null;
+            if (Apps.FillsItself(dropGroup)) dropGroup = null;
             dropIndex = int.MaxValue;
             if (waited > wait && index < groups.Count && pinned != index) GoToGroup(index);
             return;
@@ -1542,7 +1594,7 @@ class Picker : Window
             dropIndex = groups[group].ItemCount;
             tile = (ListBoxItem)tiles.ItemContainerGenerator.ContainerFromItem(groups[group].Items.Last());
         }
-        if ((string)groups[group].Name == Apps.Newest) return; // sorts itself
+        if (Apps.FillsItself((string)groups[group].Name)) return;
         dropGroup = (string)groups[group].Name;
         var side = tile.TranslatePoint(new Point(after ? tile.ActualWidth : 0, 10), content);
         double top = tiles.TranslatePoint(new Point(), content).Y;
@@ -1591,13 +1643,33 @@ class Picker : Window
         StartMoving();
     }
 
+    void TogglePin()
+    {
+        var app = list.SelectedItem as AppEntry;
+        if (app == null) return;
+        bool saved = pins.Toggle(app.Id), pinned = pins.Ids.Contains(app.Id);
+        if (list == rows) FillGrid();
+        else
+        {
+            var viewer = ViewerOf(tiles);
+            double offset = viewer.VerticalOffset, extent = viewer.ExtentHeight;
+            ShowOrder(app, true);
+            // Everything moved by the line that came or went at the top. At the very top it stays there, so the pin is seen.
+            if (offset > 0) viewer.ScrollToVerticalOffset(Math.Max(0, offset + viewer.ExtentHeight - extent));
+        }
+        if (!unsaved || !saved) status.Text = !saved ? "Could not save the pins. They count until cupid-evo stops."
+            : app.Label + (pinned ? " is pinned. Right-click it again to unpin it." : " is no longer pinned.");
+    }
+
+    static string KeyOf(AppEntry app) { return (app.Extra ? app.Group : "") + "\t" + app.Name + "\t" + app.Id; }
+
     Dictionary<string, Point> TilePlaces()
     {
         var places = new Dictionary<string, Point>();
         foreach (AppEntry app in tiles.Items)
         {
             var tile = tiles.ItemContainerGenerator.ContainerFromItem(app) as FrameworkElement;
-            if (tile != null) places[(app.Group == Apps.Newest) + app.Name + "\t" + app.Id] = tile.TranslatePoint(new Point(), this);
+            if (tile != null) places[KeyOf(app)] = tile.TranslatePoint(new Point(), this);
         }
         return places;
     }
@@ -1609,7 +1681,7 @@ class Picker : Window
         var after = TilePlaces();
         foreach (AppEntry app in tiles.Items)
         {
-            string key = (app.Group == Apps.Newest) + app.Name + "\t" + app.Id;
+            string key = KeyOf(app);
             Point old, now;
             if (app == except || !before.TryGetValue(key, out old) || !after.TryGetValue(key, out now)) continue;
             bool seen = Math.Max(old.Y, now.Y) > 0 && Math.Min(old.Y, now.Y) < Height;
@@ -1753,7 +1825,7 @@ class Picker : Window
         StopDrag();
         Land();
         var keep = list.SelectedItem as AppEntry;
-        var view = new ListCollectionView(Apps.Home(apps, showHidden, order));
+        var view = new ListCollectionView(Apps.Home(apps, showHidden, order, pins.Ids));
         view.GroupDescriptions.Add(new PropertyGroupDescription("Group"));
         tiles.ItemsSource = view;
         chips.ItemsSource = groups = view.Groups.Cast<CollectionViewGroup>().ToList();
@@ -1783,7 +1855,7 @@ class Picker : Window
         StartMoving();
     }
 
-    int Counted() { return list.Items.Cast<AppEntry>().Count(a => a.Group != Apps.Newest || list == rows); }
+    int Counted() { return list.Items.Cast<AppEntry>().Count(a => !a.Extra); }
 
     void ShowStatus()
     {
@@ -1791,7 +1863,7 @@ class Picker : Window
         if (unsaved) { status.Text = "Save the new order?"; return; }
         status.Text = message ?? (list.Items.Count == 0 ? "No app matches" : Counted() + (Counted() == 1 ? " app" : " apps")) +
             (hiddenMatches > 0 ? ", " + hiddenMatches + " hidden. " : ". ") +
-            "cupid-evo is running: " + shownBy + " shows it, Enter opens, Esc hides.";
+            "cupid-evo is running: " + shownBy + " shows it, right-click pins, Esc hides.";
     }
 
     void Select(int index)
@@ -1844,6 +1916,7 @@ class Picker : Window
         else if (e.Key == Key.Escape) HidePicker();
         else if (e.Key == Key.S && Keyboard.Modifiers == ModifierKeys.Control) SaveOrder();
         else if (e.Key == Key.F11) Resize();
+        else if (e.Key == Key.P && Keyboard.Modifiers == ModifierKeys.Control) TogglePin();
         else if (e.Key == Key.OemComma && Keyboard.Modifiers == ModifierKeys.Control) ShowSettings();
         else if (e.Key == Key.Enter) OpenSelected();
         else if (e.Key == Key.Down) Step(0, 1);
@@ -1933,7 +2006,7 @@ static class Program
             string data = other > 0 && other < args.Length ? args[other] : System.IO.Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "cupid-evo");
             var picker = new Picker(new History(System.IO.Path.Combine(data, "launches.txt")), System.IO.Path.Combine(data, "settings.txt"),
-                System.IO.Path.Combine(data, "order.txt"));
+                System.IO.Path.Combine(data, "order.txt"), System.IO.Path.Combine(data, "pins.txt"));
             if (!picker.TakeShortcut())
             {
                 MessageBox.Show("Ctrl+Alt+P is already used by another program, so cupid-evo can't start.", "cupid-evo");

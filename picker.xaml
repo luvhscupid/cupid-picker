@@ -39,6 +39,7 @@
       <Setter Property="Margin" Value="0,0,8,0"/>
       <Setter Property="Text" Value="&#xE8EC;"/>
       <Style.Triggers>
+        <DataTrigger Binding="{Binding Name}" Value="Pinned"><Setter Property="Text" Value="&#xE718;"/></DataTrigger>
         <DataTrigger Binding="{Binding Name}" Value="Newest"><Setter Property="Text" Value="&#xE896;"/></DataTrigger>
         <DataTrigger Binding="{Binding Name}" Value="Internet"><Setter Property="Text" Value="&#xE774;"/></DataTrigger>
         <DataTrigger Binding="{Binding Name}" Value="Chat"><Setter Property="Text" Value="&#xE8BD;"/></DataTrigger>

@@ -21,8 +21,12 @@ Click the gear next to the search box, press Ctrl+comma, or choose "Settings..."
 
 Reset moves all four back to the standard; your own order and the favorites stay. Apply (or Enter) keeps the changes, in `%LOCALAPPDATA%\cupid-evo\settings.txt`. Cancel, Esc or closing the picker drops them.
 
+## Pinned
+Right-click an app, or press Ctrl+P on the chosen one, to pin it; do it again to unpin it. This also works in the list while you type. Pinned apps come first in the grid, in the order you pinned them, and stay in their own groups too. The group is hidden while nothing is pinned.
+Pins are kept in `%LOCALAPPDATA%\cupid-evo\pins.txt` at once. Reset in the settings leaves them alone.
+
 ## Newest
-The first group shows the seven apps installed last. They are in their own groups too, and an app that is only updated doesn't come back here. You can drag an app out of it into another group, but not into it.
+This group shows the seven apps installed last. They are in their own groups too, and an app that is only updated doesn't come back here. You can drag an app out of it into another group, but not into it.
 
 ## Your own order
 Drag an app to another place in the grid, or into another group. A line shows where it lands. Hold it over a category at the top to go there, or drop it on the category to put it last; empty categories appear at the end of that row while you drag. Esc stops a drag.

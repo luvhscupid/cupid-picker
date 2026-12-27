@@ -25,7 +25,7 @@ using System.Windows.Threading;
 using Microsoft.Win32;
 using Forms = System.Windows.Forms;
 
-[assembly: AssemblyVersion("1.0.2")] // shown at the bottom right, and in the details of the .exe
+[assembly: AssemblyVersion("1.0.3")] // shown at the bottom right, and in the details of the .exe
 
 class AppEntry : INotifyPropertyChanged
 {
@@ -1292,8 +1292,8 @@ class Picker : Window
     ListBox list; // the one on screen: tiles until something is typed, then rows
     List<AppEntry> apps = new List<AppEntry>();
     IList<CollectionViewGroup> groups = new List<CollectionViewGroup>();
-    int hiddenMatches, pinned = -1; // pinned: the chip clicked last, until the user scrolls or moves on
-    string message = "Loading apps... ", shownBy = Shortcut;
+    int pinned = -1; // pinned: the chip clicked last, until the user scrolls or moves on
+    string message = "Loading apps..."; // null once they are there
     bool loading, open, typed, moving, stale;
     long started;       // when this opening was asked for, a Stopwatch time
     int framesToTime;   // 0: timed
@@ -1443,7 +1443,6 @@ class Picker : Window
     public WindowsKey TakeWindowsKey()
     {
         if (!RegisterHotKey(handle, WindowsKeyId, WinNoRepeat, WindowsKey.MaskKey)) return null;
-        shownBy = "Windows key or " + Shortcut;
         return new WindowsKey(handle);
     }
 
@@ -1831,7 +1830,7 @@ class Picker : Window
             if (effect != null) effect.ClearValue(GlassEffect.BehindProperty); // don't keep a picture of the screen
             if (stale) Reload();
         }
-        else if (open && left.Resting && right.Resting && top.Resting && bottom.Resting && restsInside)
+        else if (open && (framesToTime == 0 || apps.Count == 0) && left.Resting && right.Resting && top.Resting && bottom.Resting && restsInside)
         {
             resizing = false;
             StopMoving();
@@ -2266,7 +2265,7 @@ class Picker : Window
 
     void UseApps(List<AppEntry> fresh, string error)
     {
-        message = error == null ? null : "Could not read the app list: " + error + " ";
+        message = error == null ? null : "Could not read the app list: " + error;
         // Usually nothing changed; leaving the list alone keeps the opening smooth.
         if (fresh == null || fresh.Select(a => a.Id + a.Name).SequenceEqual(apps.Select(a => a.Id + a.Name))) { ShowStatus(); return; }
         bool firstTime = apps.Count == 0;
@@ -2297,10 +2296,7 @@ class Picker : Window
         StopDrag();
         bool typing = search.Text.Trim() != "";
         if (typing) CancelSettings();
-        var found = typing ? Apps.Search(apps, search.Text, history) : new List<AppEntry>();
-        var shown = found.Where(a => showHidden || !a.Hidden).ToList();
-        hiddenMatches = found.Count - shown.Count;
-        rows.ItemsSource = shown;
+        rows.ItemsSource = typing ? Apps.Search(apps, search.Text, history).Where(a => showHidden || !a.Hidden).ToList() : new List<AppEntry>();
         list = typing ? rows : tiles;
         // Hidden, not collapsed: the grid stays laid out, so clearing the text brings it back at once.
         rowArea.Visibility = typing ? Visibility.Visible : Visibility.Hidden;
@@ -2314,22 +2310,14 @@ class Picker : Window
         StartMoving();
     }
 
-    int Counted() { return list.Items.Cast<AppEntry>().Count(a => !a.Extra); }
-
     void ShowStatus()
     {
         ask.Visibility = unsaved ? Visibility.Visible : Visibility.Hidden;
         version.Visibility = unsaved ? Visibility.Hidden : Visibility.Visible; // the buttons take its place
         if (unsaved) { status.Text = "Save the new order?"; return; }
-        if (message == null && list == tiles)
-        {
-            status.Text = "Loaded " + Counted() + (Counted() == 1 ? " app" : " apps") +
-                (took == 0 ? "" : " in " + took.ToString("0.00000", CultureInfo.InvariantCulture) + "s, ESC to close.");
-            return;
-        }
-        status.Text = message ?? (list.Items.Count == 0 ? "No app matches" : Counted() + (Counted() == 1 ? " app" : " apps")) +
-            (hiddenMatches > 0 ? ", " + hiddenMatches + " hidden. " : ". ") +
-            "cupid-picker is running: " + shownBy + " shows it, right-click for more, Esc hides.";
+        int loaded = tiles.Items.Cast<AppEntry>().Count(a => !a.Extra);
+        status.Text = message ?? (list == rows && rows.Items.Count == 0 ? "No app matches" : "Loaded " + loaded + (loaded == 1 ? " app" : " apps") +
+            (took == 0 ? "" : " in " + took.ToString("0.00000", CultureInfo.InvariantCulture) + "s, ESC to close."));
     }
 
     void Select(int index)

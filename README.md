@@ -69,7 +69,7 @@ Groups you never drop into keep sorting themselves. The order is kept in `%LOCAL
 `categories.txt` holds one category per line, in the order shown, each with the starts of the app names that belong there. The longest match wins. Run `build.cmd` after changing it (quit cupid-picker first).
 Without a match, Steam and Epic games go to Games, programs in the Windows folder to Windows tools, other programs made by Microsoft to Microsoft, and the rest to Other.
 
-Uninstallers, manuals and web links are left out of the grid and the matches; the line at the bottom says how many matches are hidden. "Show hidden entries" in the tray menu brings them back until cupid-picker restarts.
+Uninstallers, manuals and web links are left out of the grid and the matches. "Show hidden entries" in the tray menu brings them back until cupid-picker restarts.
 
 ## Favorites
 cupid-picker counts the apps you open with it and puts the ones you use most first, so one letter can be enough. One launch moves an app above others that match equally well. About three within a few days make it a favorite, which also passes better name matches; typing a whole name still puts that app first. A launch loses half its weight every week, so the order follows your habits.

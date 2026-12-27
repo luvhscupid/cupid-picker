@@ -1,4 +1,4 @@
-// cupid-evo: a tap on the Windows key (or Ctrl+Alt+P) shows a list of every installed app. Type to narrow it, Enter opens, Esc hides.
+// cupid-evo: a tap on the Windows key (or Ctrl+Alt+P) shows every installed app in a grid by category. Typing lists the matches, Enter opens, Esc hides.
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -10,6 +10,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Markup;
@@ -27,6 +28,8 @@ class AppEntry : INotifyPropertyChanged
 {
     public string Name, Id, Target; // Target is what Windows opens
     public bool Shortcut;            // found by Everything; shown only while typing
+    public bool Hidden;              // an uninstaller, manual or web link
+    public string Category { get; set; }
     public string Label { get; set; }
     public ImageSource Icon { get; private set; }
     public event PropertyChangedEventHandler PropertyChanged;
@@ -148,7 +151,14 @@ static class Apps
         dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application"));
         var found = new List<AppEntry>();
         foreach (dynamic item in shell.NameSpace("shell:AppsFolder").Items())
-            found.Add(new AppEntry { Name = (string)item.Name, Id = (string)item.Path, Target = "shell:AppsFolder\\" + item.Path });
+        {
+            string name = item.Name, id = item.Path, file = item.ExtendedProperty("System.Link.TargetParsingPath") as string ?? "";
+            found.Add(new AppEntry
+            {
+                Name = name, Id = id, Target = "shell:AppsFolder\\" + id,
+                Category = Categories.Of(name, file), Hidden = Categories.IsClutter(name, file)
+            });
+        }
 
         var apps = found.GroupBy(a => a.Name + "\t" + a.Id).Select(g => g.First())
             .OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
@@ -185,8 +195,8 @@ static class Apps
         {
             string name = System.IO.Path.GetFileNameWithoutExtension(path);
             string label = name + "  (" + System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(path)) + ")";
-            if (known.Contains(name) || name.StartsWith("uninstall", StringComparison.OrdinalIgnoreCase) || !known.Add(label)) continue;
-            shortcuts.Add(new AppEntry { Name = name, Id = path, Target = path, Label = label, Shortcut = true });
+            if (known.Contains(name) || !known.Add(label)) continue;
+            shortcuts.Add(new AppEntry { Name = name, Id = path, Target = path, Label = label, Shortcut = true, Hidden = Categories.IsClutter(name, path) });
         }
         return shortcuts;
     }
@@ -196,10 +206,15 @@ static class Apps
         using (Process.Start(new ProcessStartInfo(app.Target) { UseShellExecute = true })) { }
     }
 
+    // What the grid shows: category by category, alphabetical inside each.
+    public static List<AppEntry> Home(IEnumerable<AppEntry> apps, bool showHidden)
+    {
+        return apps.Where(a => !a.Shortcut && (showHidden || !a.Hidden)).OrderBy(a => Categories.Order(a.Category)).ToList();
+    }
+
     public static List<AppEntry> Search(IEnumerable<AppEntry> apps, string text)
     {
         text = text.Trim();
-        if (text == "") return apps.Where(a => !a.Shortcut).ToList();
         // OrderBy keeps the alphabetical order inside each rank.
         return apps.Select(a => new { App = a, Rank = Rank(a.Name, text) })
             .Where(x => x.Rank < NoMatch).OrderBy(x => x.Rank).ThenBy(x => x.App.Shortcut).Select(x => x.App).ToList();
@@ -230,7 +245,15 @@ static class Apps
     static bool ShortcutsOnlyWhenTyping()
     {
         var both = new[] { new AppEntry { Name = "Game", Shortcut = true }, new AppEntry { Name = "Games" }, new AppEntry { Name = "Gamma" } };
-        return Search(both, "").Count == 2 && string.Join("|", Search(both, "ga").Select(a => a.Name)) == "Games|Gamma|Game";
+        return Home(both, false).Count == 2 && string.Join("|", Search(both, "ga").Select(a => a.Name)) == "Games|Gamma|Game";
+    }
+
+    static bool GridSteps()
+    {
+        var sizes = new[] { 9, 2, 7 }; // lines of 7, 2 | 2 | 7
+        Func<int, int, int> step = (from, lines) => Grid7.Step(sizes, from, lines);
+        return step(0, 1) == 7 && step(5, 1) == 8 && step(8, 1) == 10 && step(10, 1) == 12 && step(17, -1) == 10
+            && step(9, -1) == 7 && step(3, -1) == 3 && step(17, 1) == 17;
     }
 
     static bool LoneTaps()
@@ -261,14 +284,87 @@ static class Apps
         var apps = new[] { "Archive Chrome", "Calculator", "Google Chrome", "Synchro", "Visual Studio Code" }
             .Select(n => new AppEntry { Name = n }).ToList();
         Func<string, string> find = t => string.Join("|", Search(apps, t).Select(a => a.Name));
-        return find("") == string.Join("|", apps.Select(a => a.Name))
-            && find("c") == "Calculator|Archive Chrome|Google Chrome|Visual Studio Code|Synchro"
+        return find("c") == "Calculator|Archive Chrome|Google Chrome|Visual Studio Code|Synchro"
             && find("chro") == "Archive Chrome|Google Chrome|Synchro"
             && find("google chrome") == "Google Chrome"
             && find("code vis") == "Visual Studio Code"
             && find("vsc") == "Visual Studio Code"
             && find("zzz") == ""
-            && ShortcutsOnlyWhenTyping() && LoneTaps() && SpringSettles();
+            && ShortcutsOnlyWhenTyping() && Categories.SelfTest() && GridSteps() && LoneTaps() && SpringSettles();
+    }
+}
+
+// The groups, rules and clutter of the original design. categories.txt holds one group per line, in the order shown.
+static class Categories
+{
+    const string Other = "Other";
+    static readonly List<string> names = new List<string>();
+    static readonly List<KeyValuePair<string, string>> rules = new List<KeyValuePair<string, string>>(); // start of an app's name, category
+
+    static Categories()
+    {
+        using (var reader = new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("categories.txt")))
+            for (string line; (line = reader.ReadLine()) != null;)
+            {
+                int colon = line.IndexOf(':');
+                if (colon < 0) continue;
+                names.Add(line.Substring(0, colon));
+                foreach (var app in line.Substring(colon + 1).Split(',')) rules.Add(new KeyValuePair<string, string>(app.Trim(), names.Last()));
+            }
+        names.Add(Other);
+    }
+
+    public static int Order(string category) { return names.IndexOf(category); }
+
+    // The longest rule wins, so "Windows Performance" can differ from "Windows".
+    public static string Of(string name, string file)
+    {
+        const StringComparison any = StringComparison.OrdinalIgnoreCase;
+        var rule = rules.Where(r => name.Equals(r.Key, any) || name.StartsWith(r.Key + " ", any)).OrderByDescending(r => r.Key.Length).FirstOrDefault();
+        if (rule.Value != null) return rule.Value;
+        if (file.StartsWith("steam://", any) || new[] { @"\Steam\", @"\steamapps\", @"\Epic Games\" }.Any(f => file.IndexOf(f, any) >= 0)) return "Games";
+        return file.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.Windows) + "\\", any) ? "Windows tools" : Other;
+    }
+
+    public static bool IsClutter(string name, string file)
+    {
+        const StringComparison any = StringComparison.OrdinalIgnoreCase;
+        return name.StartsWith("uninstall", any) || name.Split(' ')[0].Equals("remove", any)
+            || new[] { ".chm", ".html", ".htm", ".url", ".txt", ".pdf" }.Any(e => file.EndsWith(e, any))
+            || file.StartsWith("http://", any) || file.StartsWith("https://", any);
+    }
+
+    public static bool SelfTest()
+    {
+        string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        return Of("Google Chrome", "") == "Internet" && Of("WhatsApp", "") == "Chat" && Of("Excel", "") == "Work" && Of("Paint", "") == "Creative"
+            && Of("Visual Studio 2022", "") == "Developer" && Of("VLC media player", "") == "Music and video" && Of("Calculator", "") == "Windows tools"
+            && Of("Some Game", "steam://rungameid/1") == "Games" && Of("Some Game", @"D:\Lib\steamapps\common\a.exe") == "Games"
+            && Of("Character Map", windows + @"\system32\charmap.exe") == "Windows tools" && Of("Windows Performance Analyzer", "") == "Developer"
+            && Of("Wordless", "") == Other && Order(Other) == names.Count - 1
+            && IsClutter("Uninstall Node.js", "") && IsClutter("Remove it", "") && IsClutter("Manual", @"C:\a\b.PDF") && IsClutter("Site", "https://a.b/")
+            && !IsClutter("Revo Uninstaller", @"C:\a.exe") && !IsClutter("Help Scout", "") && !IsClutter("Some Game", "steam://rungameid/1");
+    }
+}
+
+static class Grid7
+{
+    const int Columns = 7; // also in picker.xaml: 78 wide or more, as in the original design
+
+    // The item one line up (-1) or down (1), in the same column or the last one of a shorter line. Each group starts a new line.
+    public static int Step(IEnumerable<int> groupSizes, int index, int lines)
+    {
+        var starts = new List<int>();
+        int total = 0;
+        foreach (int size in groupSizes)
+        {
+            for (int at = 0; at < size; at += Columns) starts.Add(total + at);
+            total += size;
+        }
+        int line = starts.FindLastIndex(s => s <= index), next = line + lines;
+        if (line < 0 || next < 0 || next >= starts.Count) return index;
+        int end = next + 1 < starts.Count ? starts[next + 1] : total;
+        return Math.Min(starts[next] + index - starts[line], end - 1);
     }
 }
 
@@ -388,6 +484,47 @@ class WindowsKey
     }
 }
 
+// The highlight under the chosen item of a list. Its front edge is quicker than its back edge, so it stretches like a drop.
+class Droplet
+{
+    readonly ListBox list;
+    readonly Border drop;
+    Spring left, top, right, bottom;
+
+    public Droplet(ListBox list, Border drop) { this.list = list; this.drop = drop; }
+
+    // True when it has arrived.
+    public bool Move(double seconds)
+    {
+        var item = list.SelectedItem == null ? null : (FrameworkElement)list.ItemContainerGenerator.ContainerFromItem(list.SelectedItem);
+        if (item == null || !item.IsVisible) { drop.Visibility = Visibility.Hidden; return true; }
+        var shape = (FrameworkElement)VisualTreeHelper.GetChild(item, 0);
+        var at = shape.TranslatePoint(new Point(), (UIElement)drop.Parent);
+        left.Target = at.X;
+        right.Target = at.X + shape.ActualWidth;
+        top.Target = at.Y;
+        bottom.Target = at.Y + shape.ActualHeight;
+        if (drop.Visibility != Visibility.Visible || !SystemParameters.ClientAreaAnimation) { left.Jump(); right.Jump(); top.Jump(); bottom.Jump(); }
+        drop.Visibility = Visibility.Visible;
+
+        Stretch(ref left, ref right, seconds);
+        Stretch(ref top, ref bottom, seconds);
+        Canvas.SetLeft(drop, left.Value);
+        Canvas.SetTop(drop, top.Value);
+        drop.Width = Math.Max(8, right.Value - left.Value);
+        drop.Height = Math.Max(8, bottom.Value - top.Value);
+        return left.Resting && right.Resting && top.Resting && bottom.Resting;
+    }
+
+    static void Stretch(ref Spring low, ref Spring high, double seconds)
+    {
+        bool up = low.Target > low.Value;
+        double front = 26.4 * Math.Sqrt(1.7), back = 26.4 * Math.Sqrt(0.6);
+        low.Step(seconds, up ? back : front, 0.8);
+        high.Step(seconds, up ? front : back, 0.8);
+    }
+}
+
 class Picker : Window
 {
     const string Shortcut = "Ctrl+Alt+P";
@@ -405,24 +542,26 @@ class Picker : Window
     const double PourDelay = 0.17;
 
     readonly TextBox search;
-    readonly ListBox list;
+    readonly ListBox rows, tiles, chips;
+    readonly Droplet[] droplets;
     readonly TextBlock status, hint;
-    readonly Border droplet;
-    readonly Canvas track;
-    readonly FrameworkElement content;
+    readonly FrameworkElement content, home;
     readonly Rectangle glass = new Rectangle();
     readonly RectangleGeometry shape = new RectangleGeometry();
     readonly GlassEffect effect;
     readonly IntPtr handle;
     readonly Dictionary<string, ImageSource> icons = new Dictionary<string, ImageSource>(); // used by the loading thread only
 
+    ListBox list; // the one on screen: tiles until something is typed, then rows
     List<AppEntry> apps = new List<AppEntry>();
+    IList<CollectionViewGroup> groups = new List<CollectionViewGroup>();
+    int hiddenMatches, pinned = -1; // pinned: the chip clicked last, until the user scrolls or moves on
     string message = "Loading apps... ", shownBy = Shortcut;
     bool loading, open, typed, moving;
     double height = FullHeight, sinceOpen;
     TimeSpan lastFrame;
     Point lastMouse;
-    Spring left, top, right, bottom, dropTop, dropBottom;
+    Spring left, top, right, bottom, glide;
 
     public Picker()
     {
@@ -438,11 +577,14 @@ class Picker : Window
         using (var xaml = Assembly.GetExecutingAssembly().GetManifestResourceStream("picker.xaml"))
             content = (FrameworkElement)XamlReader.Load(xaml);
         search = (TextBox)content.FindName("Search");
-        list = (ListBox)content.FindName("List");
+        rows = (ListBox)content.FindName("List");
+        list = tiles = (ListBox)content.FindName("Tiles");
+        chips = (ListBox)content.FindName("Chips");
+        home = (FrameworkElement)content.FindName("Home");
+        droplets = new[] { new Droplet(rows, (Border)content.FindName("Droplet")), new Droplet(tiles, (Border)content.FindName("TileDroplet")),
+            new Droplet(chips, (Border)content.FindName("ChipDroplet")) };
         status = (TextBlock)content.FindName("Status");
         hint = (TextBlock)content.FindName("Hint");
-        droplet = (Border)content.FindName("Droplet");
-        track = (Canvas)content.FindName("Track");
         content.Width = PanelWidth;
         Canvas.SetLeft(content, MarginSide);
         Canvas.SetTop(content, MarginTop);
@@ -461,9 +603,28 @@ class Picker : Window
         // shortcut: this also turns off Chinese, Japanese and Korean typing here, revisit if app names need it.
         InputMethod.SetIsInputMethodEnabled(search, false);
         search.TextChanged += delegate { typed = true; Refilter(null); };
-        list.PreviewMouseMove += OnListMouseMove;
-        list.PreviewMouseLeftButtonUp += (s, e) => { if (RowUnder(e.OriginalSource) != null) OpenSelected(); };
-        list.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler(delegate { StartMoving(); }));
+        foreach (var each in new[] { rows, tiles })
+        {
+            each.PreviewMouseMove += OnListMouseMove;
+            each.PreviewMouseLeftButtonUp += (s, e) =>
+            {
+                var row = RowUnder(e.OriginalSource);
+                if (row == null) return;
+                row.IsSelected = true;
+                OpenSelected();
+            };
+            each.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler(delegate { MarkChip(); StartMoving(); }));
+        }
+        tiles.PreviewMouseWheel += delegate { pinned = -1; };
+        tiles.PreviewMouseLeftButtonDown += delegate { pinned = -1; }; // the scroll bar
+        chips.PreviewMouseLeftButtonDown += (s, e) =>
+        {
+            var chip = RowUnder(e.OriginalSource);
+            if (chip != null) GoToGroup(chips.ItemContainerGenerator.IndexFromContainer(chip));
+            e.Handled = true; // the search box keeps the keyboard
+        };
+        chips.PreviewMouseWheel += (s, e) => { ViewerOf(chips).ScrollToHorizontalOffset(ViewerOf(chips).HorizontalOffset - e.Delta); e.Handled = true; };
+        chips.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler(delegate { StartMoving(); }));
         PreviewKeyDown += OnKey;
         // The glass holds a still picture, so it closes when the user moves on to another window.
         Deactivated += delegate { if (GetForegroundWindow() != handle) HidePicker(); };
@@ -526,7 +687,7 @@ class Picker : Window
         Topmost = false;
         Activate();
         search.Focus();
-        RaiseRows();
+        RaiseTiles();
         Reload();
     }
 
@@ -639,7 +800,8 @@ class Picker : Window
             if (open) bottom.Target = MarginTop + height;
             left.Jump(); right.Jump(); top.Jump(); bottom.Jump();
         }
-        bool dropletRests = MoveDroplet(seconds);
+        bool restsInside = Glide(seconds);
+        foreach (var droplet in droplets) restsInside &= droplet.Move(seconds);
         Draw();
 
         if (!open && bottom.Value - top.Value < 3)
@@ -648,7 +810,7 @@ class Picker : Window
             Hide();
             if (effect != null) effect.ClearValue(GlassEffect.BehindProperty); // don't keep a picture of the screen
         }
-        else if (open && sinceOpen >= PourDelay && left.Resting && right.Resting && top.Resting && bottom.Resting && dropletRests)
+        else if (open && sinceOpen >= PourDelay && left.Resting && right.Resting && top.Resting && bottom.Resting && restsInside)
             StopMoving();
     }
 
@@ -662,42 +824,66 @@ class Picker : Window
         content.Opacity = Math.Max(0, Math.Min(1, (width / PanelWidth - 0.35) / 0.5));
     }
 
-    // The highlight's front edge is quicker than its back edge, so it stretches like a drop.
-    bool MoveDroplet(double seconds)
-    {
-        var row = list.SelectedItem == null ? null : (FrameworkElement)list.ItemContainerGenerator.ContainerFromItem(list.SelectedItem);
-        if (row == null || !row.IsVisible) { droplet.Visibility = Visibility.Hidden; return true; }
-        double at = ((UIElement)VisualTreeHelper.GetChild(row, 0)).TranslatePoint(new Point(), track).Y;
-        bool fresh = droplet.Visibility != Visibility.Visible;
-        dropTop.Target = at;
-        dropBottom.Target = at + RowHeight;
-        if (fresh || !SystemParameters.ClientAreaAnimation) { dropTop.Jump(); dropBottom.Jump(); }
-        droplet.Visibility = Visibility.Visible;
+    static ScrollViewer ViewerOf(ListBox of) { return (ScrollViewer)VisualTreeHelper.GetChild(VisualTreeHelper.GetChild(of, 0), 0); }
 
-        bool down = dropTop.Target > dropTop.Value;
-        double front = 26.4 * Math.Sqrt(1.7), back = 26.4 * Math.Sqrt(0.6);
-        dropTop.Step(seconds, down ? back : front, 0.8);
-        dropBottom.Step(seconds, down ? front : back, 0.8);
-        Canvas.SetTop(droplet, dropTop.Value);
-        droplet.Height = Math.Max(8, dropBottom.Value - dropTop.Value);
-        return dropTop.Resting && dropBottom.Resting;
+    // Scrolls the grid to the chip that was clicked. True when it is there.
+    bool Glide(double seconds)
+    {
+        if (pinned < 0 || glide.Resting) return true;
+        glide.Step(seconds, 26.4, 1);
+        if (glide.Resting || !SystemParameters.ClientAreaAnimation) glide.Jump();
+        ViewerOf(tiles).ScrollToVerticalOffset(glide.Value);
+        return false;
     }
 
-    // Rows rise into place one after another when the list opens.
-    void RaiseRows()
+    double GroupTop(int index)
+    {
+        return ((UIElement)tiles.ItemContainerGenerator.ContainerFromItem(groups[index])).TranslatePoint(new Point(), tiles).Y;
+    }
+
+    void GoToGroup(int index)
+    {
+        var viewer = ViewerOf(tiles);
+        pinned = index;
+        glide = new Spring { Value = viewer.VerticalOffset, Target = Math.Max(0, Math.Min(viewer.ScrollableHeight, viewer.VerticalOffset + GroupTop(index) - 4)) };
+        chips.SelectedIndex = index;
+        chips.ScrollIntoView(chips.SelectedItem);
+        tiles.SelectedIndex = groups.Take(index).Sum(g => g.ItemCount);
+        StartMoving();
+    }
+
+    // Marks the chip of the group in view.
+    void MarkChip()
+    {
+        if (pinned >= 0 || list != tiles || groups.Count == 0) return;
+        var viewer = ViewerOf(tiles);
+        int at = 0;
+        while (at + 1 < groups.Count && GroupTop(at + 1) <= 40) at++;
+        if (viewer.VerticalOffset > 0 && viewer.VerticalOffset >= viewer.ScrollableHeight - 4) at = groups.Count - 1;
+        if (chips.SelectedIndex == at) return;
+        chips.SelectedIndex = at;
+        chips.ScrollIntoView(chips.SelectedItem);
+    }
+
+    // Tiles rise into place one after another when the grid opens.
+    void RaiseTiles()
     {
         if (!SystemParameters.ClientAreaAnimation) return;
-        list.UpdateLayout();
-        for (int i = 0; i < 10; i++)
+        tiles.UpdateLayout();
+        for (int i = 0; i < Math.Min(42, tiles.Items.Count); i++) // more than fit on the first screen
         {
-            var row = list.ItemContainerGenerator.ContainerFromIndex(i) as FrameworkElement;
-            if (row == null) return;
-            var start = TimeSpan.FromMilliseconds(60 + 14 * i);
+            var tile = (FrameworkElement)tiles.ItemContainerGenerator.ContainerFromItem(tiles.Items[i]);
+            if (tile == null) return;
+            var start = TimeSpan.FromMilliseconds(60 + 14 * Math.Min(i, 24));
             var end = start + TimeSpan.FromMilliseconds(420);
             var shift = new TranslateTransform();
-            row.RenderTransform = shift;
+            var size = new ScaleTransform();
+            tile.RenderTransformOrigin = new Point(0.5, 0.5);
+            tile.RenderTransform = new TransformGroup { Children = { size, shift } };
             shift.BeginAnimation(TranslateTransform.YProperty, Rise(14, 0, start, end, new BackEase { Amplitude = 0.4 }));
-            row.BeginAnimation(OpacityProperty, Rise(0, 1, start, end, new CubicEase()));
+            size.BeginAnimation(ScaleTransform.ScaleXProperty, Rise(0.9, 1, start, end, new BackEase { Amplitude = 0.4 }));
+            size.BeginAnimation(ScaleTransform.ScaleYProperty, Rise(0.9, 1, start, end, new BackEase { Amplitude = 0.4 }));
+            tile.BeginAnimation(OpacityProperty, Rise(0, 1, start, end, new CubicEase()));
         }
     }
 
@@ -746,18 +932,39 @@ class Picker : Window
         if (fresh == null || fresh.Select(a => a.Id + a.Name).SequenceEqual(apps.Select(a => a.Id + a.Name))) { ShowStatus(); return; }
         bool firstTime = apps.Count == 0;
         apps = fresh;
-        Refilter(list.SelectedItem as AppEntry);
-        if (firstTime) RaiseRows();
+        FillGrid();
+        if (firstTime) RaiseTiles();
+    }
+
+    bool showHidden;
+    public bool ShowHidden { get { return showHidden; } set { showHidden = value; FillGrid(); } }
+
+    void FillGrid()
+    {
+        var keep = list.SelectedItem as AppEntry;
+        var view = new ListCollectionView(Apps.Home(apps, showHidden));
+        view.GroupDescriptions.Add(new PropertyGroupDescription("Category"));
+        tiles.ItemsSource = view;
+        chips.ItemsSource = groups = view.Groups.Cast<CollectionViewGroup>().ToList();
+        chips.SelectedIndex = 0;
+        Refilter(keep);
     }
 
     void Refilter(AppEntry keep)
     {
-        var shown = Apps.Search(apps, search.Text);
-        list.ItemsSource = shown;
-        int index = keep == null ? 0 : Math.Max(0, shown.FindIndex(a => a.Id == keep.Id && a.Name == keep.Name));
-        Select(index);
+        bool typing = search.Text.Trim() != "";
+        var found = typing ? Apps.Search(apps, search.Text) : new List<AppEntry>();
+        var shown = found.Where(a => showHidden || !a.Hidden).ToList();
+        hiddenMatches = found.Count - shown.Count;
+        rows.ItemsSource = shown;
+        list = typing ? rows : tiles;
+        // Hidden, not collapsed: the grid stays laid out, so clearing the text brings it back at once.
+        rows.Visibility = typing ? Visibility.Visible : Visibility.Hidden;
+        home.Visibility = typing ? Visibility.Hidden : Visibility.Visible;
+        pinned = -1;
+        Select(keep == null ? 0 : Math.Max(0, list.Items.Cast<AppEntry>().ToList().FindIndex(a => a.Id == keep.Id && a.Name == keep.Name)));
         hint.Visibility = search.Text == "" ? Visibility.Visible : Visibility.Hidden;
-        height = search.Text == "" ? FullHeight : Math.Min(FullHeight, BarHeight + RowHeight * shown.Count + ListEdge + StatusHeight);
+        height = typing ? Math.Min(FullHeight, BarHeight + RowHeight * shown.Count + ListEdge + StatusHeight) : FullHeight;
         content.Height = height;
         ShowStatus();
         StartMoving();
@@ -765,7 +972,8 @@ class Picker : Window
 
     void ShowStatus()
     {
-        status.Text = message ?? (list.Items.Count == 0 ? "No app matches. " : list.Items.Count + (list.Items.Count == 1 ? " app. " : " apps. ")) +
+        status.Text = message ?? (list.Items.Count == 0 ? "No app matches" : list.Items.Count + (list.Items.Count == 1 ? " app" : " apps")) +
+            (hiddenMatches > 0 ? ", " + hiddenMatches + " hidden. " : ". ") +
             "cupid-evo is running: " + shownBy + " shows it, Enter opens, Esc hides.";
     }
 
@@ -773,8 +981,17 @@ class Picker : Window
     {
         if (list.Items.Count == 0) return;
         list.SelectedIndex = Math.Max(0, Math.Min(list.Items.Count - 1, index));
-        list.ScrollIntoView(list.SelectedItem);
+        pinned = -1;
+        var tile = list == tiles ? tiles.ItemContainerGenerator.ContainerFromItem(tiles.SelectedItem) as FrameworkElement : null;
+        if (tile == null) list.ScrollIntoView(list.SelectedItem);
+        else tile.BringIntoView(new Rect(0, -40, tile.ActualWidth, tile.ActualHeight + 40)); // with the heading above it
         StartMoving();
+    }
+
+    void Step(int columns, int lines)
+    {
+        Select(list == rows ? rows.SelectedIndex + lines
+            : lines == 0 ? tiles.SelectedIndex + columns : Grid7.Step(groups.Select(g => g.ItemCount), tiles.SelectedIndex, lines));
     }
 
     static ListBoxItem RowUnder(object source)
@@ -800,8 +1017,10 @@ class Picker : Window
     {
         if (e.Key == Key.Escape) HidePicker();
         else if (e.Key == Key.Enter) OpenSelected();
-        else if (e.Key == Key.Down) Select(list.SelectedIndex + 1);
-        else if (e.Key == Key.Up) Select(list.SelectedIndex - 1);
+        else if (e.Key == Key.Down) Step(0, 1);
+        else if (e.Key == Key.Up) Step(0, -1);
+        else if (e.Key == Key.Right && list == tiles) Step(1, 0);
+        else if (e.Key == Key.Left && list == tiles) Step(-1, 0);
         else return;
         e.Handled = true;
     }
@@ -893,6 +1112,8 @@ static class Program
                 var windowsKey = picker.TakeWindowsKey();
                 var useKey = new Forms.MenuItem("Use the Windows key") { Checked = windowsKey != null, Enabled = windowsKey != null };
                 useKey.Click += delegate { windowsKey.Enabled = useKey.Checked = !useKey.Checked; };
+                var showHidden = new Forms.MenuItem("Show hidden entries (uninstallers, manuals, links)");
+                showHidden.Click += delegate { picker.ShowHidden = showHidden.Checked = !showHidden.Checked; };
                 var startUp = new Forms.MenuItem("Start with Windows");
                 startUp.Click += delegate
                 {
@@ -903,6 +1124,7 @@ static class Program
                 {
                     new Forms.MenuItem("Show apps", delegate { picker.ShowPicker(); }),
                     useKey,
+                    showHidden,
                     startUp,
                     new Forms.MenuItem("Quit", delegate { app.Shutdown(); })
                 });

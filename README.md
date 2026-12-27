@@ -1,17 +1,24 @@
 # cupid-evo
-Press a key, get a list of every app on the PC (Store apps too), type to narrow it, open one.
+Press a key, get every app on the PC (Store apps too) as icons grouped by category. Type to get a list of matches, open one.
 
 ## Use it
-1. Double-click `cupid-evo.exe`. The list appears and says it is running. If the file isn't there yet, double-click `build.cmd` first; it needs nothing installed.
-2. Tap the **Windows key** any time to show the list; tap it again to close it. **Ctrl+Alt+P** shows it too.
-3. Type, use the arrows if needed, then press Enter to open, or click a row. Esc or a click on another window closes the list.
+1. Double-click `cupid-evo.exe`. The grid appears and says it is running. If the file isn't there yet, double-click `build.cmd` first; it needs nothing installed.
+2. Tap the **Windows key** any time to show the apps; tap it again to close it. **Ctrl+Alt+P** shows it too.
+3. Pick an app with the arrow keys and Enter, or click it. Click a category at the top to jump to it; the mouse wheel moves that row sideways.
+4. Type to switch to a list of matches; clear the text to get the grid back. Esc or a click on another window closes it.
 
 To quit, right-click the cupid-evo icon in the tray (it may be behind the `^` arrow).
 
-To start it with Windows, tick "Start with Windows" in the tray menu; untick it to stop that. It then starts quietly, without showing the list. If you move the folder, start cupid-evo there once and tick it again.
+To start it with Windows, tick "Start with Windows" in the tray menu; untick it to stop that. It then starts quietly, without showing the apps. If you move the folder, start cupid-evo there once and tick it again.
+
+## Categories
+`categories.txt` holds one category per line, in the order shown, each with the starts of the app names that belong there. The longest match wins. Run `build.cmd` after changing it (quit cupid-evo first).
+Without a match, Steam and Epic games go to Games, programs in the Windows folder to Windows tools, and the rest to Other.
+
+Uninstallers, manuals and web links are left out of the grid and the matches; the line at the bottom says how many matches are hidden. "Show hidden entries" in the tray menu brings them back until cupid-evo restarts.
 
 ## The Windows key
-Only a tap on its own opens the list. Win+E, Win+D and the other combinations still go to Windows.
+Only a tap on its own opens the apps. Win+E, Win+D and the other combinations still go to Windows.
 To get Start back, untick "Use the Windows key" in the tray menu, or quit. If cupid-evo stops or crashes, the key opens Start again by itself.
 The tick comes back the next time cupid-evo starts.
 
@@ -24,4 +31,4 @@ The glass is a still picture of the screen behind the list, taken as it opens an
 It follows Windows' light or dark app mode, and turns plain when transparency is off or a contrast theme is on. The motion stops when Windows' animation effects are off.
 
 ## Not there yet
-Searching files.
+Searching files, a Recent row, and moving an app to another category with a right-click.

@@ -16,6 +16,36 @@
         </Setter.Value>
       </Setter>
     </Style>
+    <Style x:Key="Tile" TargetType="ListBoxItem">
+      <Setter Property="Focusable" Value="False"/>
+      <Setter Property="ToolTip" Value="{Binding Label}"/>
+      <Setter Property="AutomationProperties.Name" Value="{Binding Label}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ListBoxItem">
+            <StackPanel Background="Transparent" Margin="1">
+              <Image Source="{Binding Icon}" Width="46" Height="46" Margin="0,10,0,6" RenderOptions.BitmapScalingMode="HighQuality">
+                <Image.Clip><RectangleGeometry Rect="0,0,46,46" RadiusX="13" RadiusY="13"/></Image.Clip>
+              </Image>
+              <TextBlock Text="{Binding Label}" FontSize="13" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="2,0,2,8"/>
+            </StackPanel>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="Chip" TargetType="ListBoxItem">
+      <Setter Property="Focusable" Value="False"/>
+      <Setter Property="AutomationProperties.Name" Value="{Binding Name}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ListBoxItem">
+            <Border Background="Transparent" Height="44" Margin="0,0,4,0" Padding="15,0">
+              <TextBlock Text="{Binding Name}" FontSize="15" VerticalAlignment="Center"/>
+            </Border>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
     <Style TargetType="ScrollBar">
       <Setter Property="Width" Value="8"/>
       <Setter Property="MinWidth" Value="8"/>
@@ -46,8 +76,50 @@
   <TextBlock x:Name="Hint" Text="Search apps" FontSize="19" Opacity="0.82" Margin="28,0" VerticalAlignment="Center"/>
   <TextBox x:Name="Search" FontSize="19" Margin="26,0" VerticalContentAlignment="Center" Background="Transparent" BorderThickness="0"
            Foreground="{DynamicResource Text}" CaretBrush="{DynamicResource Text}" AutomationProperties.Name="Search apps"/>
-  <Canvas x:Name="Track" Grid.Row="1" Margin="14,0" ClipToBounds="True">
-    <Border x:Name="Droplet" Width="580" CornerRadius="18" Background="{DynamicResource Drop}" BorderBrush="{DynamicResource DropRim}" BorderThickness="1"/>
+  <Grid x:Name="Home" Grid.Row="1">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="48"/>
+      <RowDefinition/>
+    </Grid.RowDefinitions>
+    <Canvas Margin="14,0" ClipToBounds="True">
+      <Border x:Name="ChipDroplet" CornerRadius="22" Background="{DynamicResource Drop}" BorderBrush="{DynamicResource DropRim}" BorderThickness="1"/>
+    </Canvas>
+    <ListBox x:Name="Chips" Margin="14,0" Background="Transparent" BorderThickness="0" Padding="0" Focusable="False" VerticalAlignment="Center"
+             Foreground="{DynamicResource Text}" ItemContainerStyle="{StaticResource Chip}" AutomationProperties.Name="Categories"
+             ScrollViewer.HorizontalScrollBarVisibility="Hidden" ScrollViewer.VerticalScrollBarVisibility="Disabled" ScrollViewer.CanContentScroll="False">
+      <ListBox.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate></ListBox.ItemsPanel>
+    </ListBox>
+    <Canvas Grid.Row="1" Margin="14,0" ClipToBounds="True">
+      <Border x:Name="TileDroplet" CornerRadius="18" Background="{DynamicResource Drop}" BorderBrush="{DynamicResource DropRim}" BorderThickness="1"/>
+    </Canvas>
+    <ListBox x:Name="Tiles" Grid.Row="1" Margin="14,0,6,0" Background="Transparent" BorderThickness="0" Padding="0" Focusable="False"
+             Foreground="{DynamicResource Text}" ItemContainerStyle="{StaticResource Tile}" AutomationProperties.Name="Apps by category"
+             ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.CanContentScroll="False">
+      <ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="7" VerticalAlignment="Top"/></ItemsPanelTemplate></ListBox.ItemsPanel>
+      <ListBox.GroupStyle>
+        <GroupStyle>
+          <GroupStyle.ContainerStyle>
+            <Style TargetType="GroupItem">
+              <Setter Property="Focusable" Value="False"/>
+              <Setter Property="AutomationProperties.Name" Value="{Binding Name}"/>
+              <Setter Property="Template">
+                <Setter.Value>
+                  <ControlTemplate TargetType="GroupItem">
+                    <StackPanel>
+                      <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="SemiBold" Opacity="0.82" Margin="8,12,8,4"/>
+                      <ItemsPresenter/>
+                    </StackPanel>
+                  </ControlTemplate>
+                </Setter.Value>
+              </Setter>
+            </Style>
+          </GroupStyle.ContainerStyle>
+        </GroupStyle>
+      </ListBox.GroupStyle>
+    </ListBox>
+  </Grid>
+  <Canvas Grid.Row="1" Margin="14,0" ClipToBounds="True">
+    <Border x:Name="Droplet" CornerRadius="18" Background="{DynamicResource Drop}" BorderBrush="{DynamicResource DropRim}" BorderThickness="1"/>
   </Canvas>
   <ListBox x:Name="List" Grid.Row="1" Margin="14,0,6,0" Background="Transparent" BorderThickness="0" Padding="0" Focusable="False"
            Foreground="{DynamicResource Text}" HorizontalContentAlignment="Stretch" AutomationProperties.Name="Apps"

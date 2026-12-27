@@ -17,6 +17,10 @@ Without a match, Steam and Epic games go to Games, programs in the Windows folde
 
 Uninstallers, manuals and web links are left out of the grid and the matches; the line at the bottom says how many matches are hidden. "Show hidden entries" in the tray menu brings them back until cupid-evo restarts.
 
+## Favorites
+cupid-evo counts the apps you open with it and puts the ones you use most first, so one letter can be enough. One launch moves an app above others that match equally well. About three within a few days make it a favorite, which also passes better name matches; typing a whole name still puts that app first. A launch loses half its weight every week, so the order follows your habits.
+Only the app, a score and the time of its last launch are kept, in `%LOCALAPPDATA%\cupid-evo\launches.txt` on this PC. What you type is never stored. Quit cupid-evo and delete the file to start over.
+
 ## The Windows key
 Only a tap on its own opens the apps. Win+E, Win+D and the other combinations still go to Windows.
 To get Start back, untick "Use the Windows key" in the tray menu, or quit. If cupid-evo stops or crashes, the key opens Start again by itself.

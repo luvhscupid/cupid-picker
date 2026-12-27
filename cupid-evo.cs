@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -212,12 +213,15 @@ static class Apps
         return apps.Where(a => !a.Shortcut && (showHidden || !a.Hidden)).OrderBy(a => Categories.Order(a.Category)).ToList();
     }
 
-    public static List<AppEntry> Search(IEnumerable<AppEntry> apps, string text)
+    public static List<AppEntry> Search(IEnumerable<AppEntry> apps, string text, History history)
     {
         text = text.Trim();
+        var now = DateTime.UtcNow;
         // OrderBy keeps the alphabetical order inside each rank.
-        return apps.Select(a => new { App = a, Rank = Rank(a.Name, text) })
-            .Where(x => x.Rank < NoMatch).OrderBy(x => x.Rank).ThenBy(x => x.App.Shortcut).Select(x => x.App).ToList();
+        return apps.Select(a => new { App = a, Rank = Rank(a.Name, text), Score = history.Score(a.Id, now) })
+            .Where(x => x.Rank < NoMatch)
+            .OrderBy(x => x.Score >= History.Favorite && x.Rank >= 1 && x.Rank <= 3 ? 1 : x.Rank)
+            .ThenByDescending(x => x.Score).ThenBy(x => x.App.Shortcut).Select(x => x.App).ToList();
     }
 
     const int NoMatch = 9;
@@ -244,8 +248,36 @@ static class Apps
 
     static bool ShortcutsOnlyWhenTyping()
     {
-        var both = new[] { new AppEntry { Name = "Game", Shortcut = true }, new AppEntry { Name = "Games" }, new AppEntry { Name = "Gamma" } };
-        return Home(both, false).Count == 2 && string.Join("|", Search(both, "ga").Select(a => a.Name)) == "Games|Gamma|Game";
+        var both = new[] { new AppEntry { Name = "Game", Id = "1", Shortcut = true }, new AppEntry { Name = "Games", Id = "2" }, new AppEntry { Name = "Gamma", Id = "3" } };
+        return Home(both, false).Count == 2 && string.Join("|", Search(both, "ga", new History(null)).Select(a => a.Name)) == "Games|Gamma|Game";
+    }
+
+    static bool Favorites()
+    {
+        string file = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "cupid-evo-test-" + Guid.NewGuid().ToString("N") + ".txt");
+        try
+        {
+            var apps = new[] { "Calculator", "Calendar", "Google Chrome", "Synchro" }.Select(n => new AppEntry { Name = n, Id = n }).ToList();
+            var now = DateTime.UtcNow;
+            var history = new History(file);
+            Func<string, string> find = t => string.Join("|", Search(apps, t, history).Select(a => a.Name));
+            history.Add("Calendar", now.AddDays(-20));
+            bool once = find("c") == "Calendar|Calculator|Google Chrome|Synchro"; // equal matches: one launch is enough
+            history.Add("Google Chrome", now.AddDays(-2));
+            history.Add("Google Chrome", now.AddDays(-1));
+            bool two = find("c") == "Calendar|Calculator|Google Chrome|Synchro";
+            history.Add("Google Chrome", now);
+            bool three = find("c") == "Google Chrome|Calendar|Calculator|Synchro" && find("calculator") == "Calculator";
+            for (int i = 0; i < 4; i++) history.Add("Calculator", now);
+            bool changed = find("c").StartsWith("Calculator|Google Chrome|");
+            for (int i = 0; i < 9; i++) history.Add("Uninstalled", now);
+            history = new History(file); // as after a restart
+            bool kept = find("c") == "Calculator|Google Chrome|Calendar|Synchro" && !File.Exists(file + ".bad");
+            File.AppendAllText(file, "damaged\n");
+            history = new History(file);
+            return once && two && three && changed && kept && find("c").StartsWith("Calculator|Google Chrome|") && File.Exists(file + ".bad");
+        }
+        finally { File.Delete(file); File.Delete(file + ".bad"); }
     }
 
     static bool GridSteps()
@@ -282,16 +314,77 @@ static class Apps
     public static bool SelfTest()
     {
         var apps = new[] { "Archive Chrome", "Calculator", "Google Chrome", "Synchro", "Visual Studio Code" }
-            .Select(n => new AppEntry { Name = n }).ToList();
-        Func<string, string> find = t => string.Join("|", Search(apps, t).Select(a => a.Name));
+            .Select(n => new AppEntry { Name = n, Id = n }).ToList();
+        Func<string, string> find = t => string.Join("|", Search(apps, t, new History(null)).Select(a => a.Name));
         return find("c") == "Calculator|Archive Chrome|Google Chrome|Visual Studio Code|Synchro"
             && find("chro") == "Archive Chrome|Google Chrome|Synchro"
             && find("google chrome") == "Google Chrome"
             && find("code vis") == "Visual Studio Code"
             && find("vsc") == "Visual Studio Code"
             && find("zzz") == ""
-            && ShortcutsOnlyWhenTyping() && Categories.SelfTest() && GridSteps() && LoneTaps() && SpringSettles();
+            && ShortcutsOnlyWhenTyping() && Favorites() && Categories.SelfTest() && GridSteps() && LoneTaps() && SpringSettles();
     }
+}
+
+// Which apps were opened here, and how often lately. Never what was typed. It stays in one small file on this PC.
+class History
+{
+    // Each launch counts 1 and is worth half after a week, so old habits fade.
+    const double HalfLifeDays = 7;
+    // About three launches in a few days: from here an app also passes better name matches, but never a whole name.
+    public const double Favorite = 2.5;
+
+    class Use { public double Score; public DateTime Last; }
+
+    readonly string file; // null: nothing is read or kept
+    readonly Dictionary<string, Use> uses = new Dictionary<string, Use>();
+
+    public History(string file)
+    {
+        this.file = file;
+        if (file == null || !File.Exists(file)) return;
+        bool damaged = false;
+        try
+        {
+            foreach (var line in File.ReadAllLines(file))
+            {
+                var parts = line.Split(new[] { '\t' }, 3); // score, time of the last launch, app
+                double score;
+                DateTime last;
+                if (parts.Length == 3 && double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out score)
+                    && DateTime.TryParse(parts[1], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out last))
+                    uses[parts[2]] = new Use { Score = score, Last = last };
+                else damaged = true;
+            }
+            if (damaged) File.Copy(file, file + ".bad", true);
+        }
+        catch (Exception e) { if (!IsFileTrouble(e)) throw; } // the picker works without it
+    }
+
+    public double Score(string id, DateTime now)
+    {
+        Use use;
+        return uses.TryGetValue(id, out use) ? use.Score * Math.Pow(0.5, Math.Max(0, (now - use.Last).TotalDays) / HalfLifeDays) : 0;
+    }
+
+    public void Add(string id, DateTime now)
+    {
+        uses[id] = new Use { Score = Score(id, now) + 1, Last = now };
+        // Forgets apps not opened for months, uninstalled ones too.
+        foreach (var old in uses.Keys.Where(k => Score(k, now) < 0.001).ToList()) uses.Remove(old);
+        if (file == null) return;
+        try
+        {
+            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(file));
+            // Written beside it first, so a crash can't leave half a file.
+            File.WriteAllLines(file + ".new", uses.Select(u => string.Join("\t",
+                u.Value.Score.ToString("R", CultureInfo.InvariantCulture), u.Value.Last.ToString("o", CultureInfo.InvariantCulture), u.Key)));
+            if (File.Exists(file)) File.Replace(file + ".new", file, null); else File.Move(file + ".new", file);
+        }
+        catch (Exception e) { if (!IsFileTrouble(e)) throw; } // counts until cupid-evo stops
+    }
+
+    static bool IsFileTrouble(Exception e) { return e is IOException || e is UnauthorizedAccessException; }
 }
 
 // The groups, rules and clutter of the original design. categories.txt holds one group per line, in the order shown.
@@ -542,6 +635,7 @@ class Picker : Window
     const double PourDelay = 0.17;
 
     readonly TextBox search;
+    readonly History history;
     readonly ListBox rows, tiles, chips;
     readonly Droplet[] droplets;
     readonly TextBlock status, hint;
@@ -563,8 +657,9 @@ class Picker : Window
     Point lastMouse;
     Spring left, top, right, bottom, glide;
 
-    public Picker()
+    public Picker(History history)
     {
+        this.history = history;
         Title = "cupid-evo";
         Width = PanelWidth + 2 * MarginSide;
         Height = FullHeight + MarginTop + MarginBottom;
@@ -953,7 +1048,7 @@ class Picker : Window
     void Refilter(AppEntry keep)
     {
         bool typing = search.Text.Trim() != "";
-        var found = typing ? Apps.Search(apps, search.Text) : new List<AppEntry>();
+        var found = typing ? Apps.Search(apps, search.Text, history) : new List<AppEntry>();
         var shown = found.Where(a => showHidden || !a.Hidden).ToList();
         hiddenMatches = found.Count - shown.Count;
         rows.ItemsSource = shown;
@@ -1033,6 +1128,7 @@ class Picker : Window
         {
             Apps.Open(app);
             HidePicker();
+            history.Add(app.Id, DateTime.UtcNow);
         }
         catch (Exception e)
         {
@@ -1098,7 +1194,10 @@ static class Program
             }
 
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-            var picker = new Picker();
+            // --history <file> uses another history, for testing.
+            int other = Array.IndexOf(args, "--history") + 1;
+            var picker = new Picker(new History(other > 0 && other < args.Length ? args[other] : System.IO.Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "cupid-evo", "launches.txt")));
             if (!picker.TakeShortcut())
             {
                 MessageBox.Show("Ctrl+Alt+P is already used by another program, so cupid-evo can't start.", "cupid-evo");

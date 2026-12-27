@@ -25,7 +25,7 @@ using System.Windows.Threading;
 using Microsoft.Win32;
 using Forms = System.Windows.Forms;
 
-[assembly: AssemblyVersion("1.0.0")] // shown at the bottom right, and in the details of the .exe
+[assembly: AssemblyVersion("1.0.1")] // shown at the bottom right, and in the details of the .exe
 
 class AppEntry : INotifyPropertyChanged
 {
@@ -1159,7 +1159,9 @@ class Droplet
         var item = list.SelectedItem == null ? null : (FrameworkElement)list.ItemContainerGenerator.ContainerFromItem(list.SelectedItem);
         if (item == null || !item.IsVisible) { drop.Visibility = Visibility.Hidden; return true; }
         var shape = (FrameworkElement)VisualTreeHelper.GetChild(item, 0);
-        var at = shape.TranslatePoint(new Point(), (UIElement)drop.Parent);
+        var layer = (Visual)drop.Parent;
+        var area = (Visual)VisualTreeHelper.GetParent(layer); // holds the list too
+        var at = PlaceIn(area, shape) - PlaceIn(area, layer);
         left.Target = at.X;
         right.Target = at.X + shape.ActualWidth;
         top.Target = at.Y;
@@ -1174,6 +1176,19 @@ class Droplet
         drop.Width = Math.Max(8, right.Value - left.Value);
         drop.Height = Math.Max(8, bottom.Value - top.Value);
         return left.Resting && right.Resting && top.Resting && bottom.Resting;
+    }
+
+    // Same as TranslatePoint, which takes 1 ms per call inside the blurred lists: too long for every frame.
+    public static Point PlaceIn(Visual area, Visual of)
+    {
+        var at = new Point();
+        for (; of != area; of = (Visual)VisualTreeHelper.GetParent(of))
+        {
+            var moved = VisualTreeHelper.GetTransform(of);
+            if (moved != null) at = moved.Value.Transform(at);
+            at += VisualTreeHelper.GetOffset(of);
+        }
+        return at;
     }
 
     static void Stretch(ref Spring low, ref Spring high, double seconds)
@@ -1379,6 +1394,9 @@ class Picker : Window
         Closing += (s, e) => { e.Cancel = true; HidePicker(); };
 
         handle = new WindowInteropHelper(this).EnsureHandle();
+        // Keeps each list as a finished picture. Without it the blurred edges draw every app again whenever the highlight moves.
+        double scale = HwndSource.FromHwnd(handle).CompositionTarget.TransformToDevice.M11;
+        foreach (var each in new[] { rows, tiles }) each.CacheMode = new BitmapCache(scale) { SnapsToDevicePixels = true };
         HwndSource.FromHwnd(handle).AddHook(OnMessage);
     }
 
@@ -2115,7 +2133,7 @@ class Picker : Window
 
     double GroupTop(int index)
     {
-        return ((UIElement)tiles.ItemContainerGenerator.ContainerFromItem(groups[index])).TranslatePoint(new Point(), tiles).Y;
+        return Droplet.PlaceIn(tiles, (Visual)tiles.ItemContainerGenerator.ContainerFromItem(groups[index])).Y;
     }
 
     void GoToGroup(int index)
@@ -2150,7 +2168,7 @@ class Picker : Window
         for (int i = 0; i < tiles.Items.Count; i++)
         {
             var tile = (FrameworkElement)tiles.ItemContainerGenerator.ContainerFromItem(tiles.Items[i]);
-            if (tile == null || LaidOutAt(tile) > tiles.ActualHeight) return; // the rest is out of view
+            if (tile == null || Droplet.PlaceIn(tiles, tile).Y > tiles.ActualHeight) return; // the rest is out of view
             var start = TimeSpan.FromMilliseconds(4 * Math.Min(i, 24) / settings.Speed);
             var end = start + TimeSpan.FromMilliseconds(240 / settings.Speed);
             double bounce = 0.4 * (1 - settings.Damping) / 0.51; // as designed at the standard smoothness
@@ -2162,14 +2180,6 @@ class Picker : Window
             size.BeginAnimation(ScaleTransform.ScaleXProperty, Rise(0.9, 1, start, end, new BackEase { Amplitude = bounce }));
             size.BeginAnimation(ScaleTransform.ScaleYProperty, Rise(0.9, 1, start, end, new BackEase { Amplitude = bounce }));
         }
-    }
-
-    // How far down the grid a tile is. TranslatePoint takes 1 ms per tile here, because of the blurred edges.
-    double LaidOutAt(Visual tile)
-    {
-        double y = 0;
-        for (var at = tile; at != tiles; at = (Visual)VisualTreeHelper.GetParent(at)) y += VisualTreeHelper.GetOffset(at).Y;
-        return y;
     }
 
     static AnimationTimeline Rise(double from, double to, TimeSpan start, TimeSpan end, EasingFunctionBase ease)

@@ -231,7 +231,10 @@
     <Button x:Name="SaveOrder" Style="{StaticResource Pill}" Content="Save" ToolTip="Ctrl+S"/>
     <Button x:Name="DropOrder" Style="{StaticResource Pill}" Content="Don't save"/>
   </StackPanel>
-  <TextBlock x:Name="Status" Grid.Row="2" FontSize="13" Opacity="0.82" Margin="28,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+  <DockPanel Grid.Row="2" Margin="28,0" VerticalAlignment="Center">
+    <TextBlock x:Name="Version" DockPanel.Dock="Right" FontSize="13" Opacity="0.6" Margin="16,0,0,0"/>
+    <TextBlock x:Name="Status" FontSize="13" Opacity="0.82" TextTrimming="CharacterEllipsis"/>
+  </DockPanel>
   <Border x:Name="Cover" Grid.Row="1" Grid.RowSpan="2" Panel.ZIndex="2" Background="Transparent" Visibility="Hidden"/>
   <!-- RenderTransformOrigin is the middle of the gear, so the panel grows out of it. -->
   <Border x:Name="Settings" Grid.Row="1" Grid.RowSpan="2" Panel.ZIndex="3" Width="350" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,0,14,0" Padding="20,8,20,14"

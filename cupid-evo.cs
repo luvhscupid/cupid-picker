@@ -25,6 +25,8 @@ using System.Windows.Threading;
 using Microsoft.Win32;
 using Forms = System.Windows.Forms;
 
+[assembly: AssemblyVersion("1.0.0")] // shown at the bottom right, and in the details of the .exe
+
 class AppEntry : INotifyPropertyChanged
 {
     public string Name, Id, Target; // Target is what Windows opens
@@ -1232,7 +1234,7 @@ class Picker : Window
     AppEntry landing; // let go, and still gliding to its place
     readonly ListBox rows, tiles, chips;
     readonly Droplet[] droplets;
-    readonly TextBlock status, hint;
+    readonly TextBlock status, version, hint;
     readonly FrameworkElement content, home;
     readonly Rectangle glass = new Rectangle();
     readonly RectangleGeometry shape = new RectangleGeometry();
@@ -1281,6 +1283,8 @@ class Picker : Window
         droplets = new[] { new Droplet(rows, (Border)content.FindName("Droplet")), new Droplet(tiles, (Border)content.FindName("TileDroplet")),
             new Droplet(chips, (Border)content.FindName("ChipDroplet")) };
         status = (TextBlock)content.FindName("Status");
+        version = (TextBlock)content.FindName("Version");
+        version.Text = "cupid-picker " + Assembly.GetExecutingAssembly().GetName().Version.ToString(3);
         hint = (TextBlock)content.FindName("Hint");
         tileArea = (FrameworkElement)content.FindName("TileArea");
         rowArea = (FrameworkElement)content.FindName("RowArea");
@@ -1569,7 +1573,7 @@ class Picker : Window
         settings.Big = !settings.Big;
         bool saved = settings.Save();
 
-        var parts = new[] { hint, search, (FrameworkElement)content.FindName("Corner"), chips, rows, status, ask };
+        var parts = new[] { hint, search, (FrameworkElement)content.FindName("Corner"), chips, rows, status, version, ask };
         var places = parts.Select(p => p.TranslatePoint(new Point(), this)).ToArray();
         var corner = new Point(PanelLeft, PanelTop);
         var before = TilePlaces();
@@ -2273,11 +2277,12 @@ class Picker : Window
     void ShowStatus()
     {
         ask.Visibility = unsaved ? Visibility.Visible : Visibility.Hidden;
+        version.Visibility = unsaved ? Visibility.Hidden : Visibility.Visible; // the buttons take its place
         if (unsaved) { status.Text = "Save the new order?"; return; }
         if (message == null && list == tiles)
         {
             status.Text = "Loaded " + Counted() + (Counted() == 1 ? " app" : " apps") +
-                (took == 0 ? "" : " in " + took.ToString("0.00000", CultureInfo.InvariantCulture) + "s, cupid-picker tap ESC to close.");
+                (took == 0 ? "" : " in " + took.ToString("0.00000", CultureInfo.InvariantCulture) + "s, ESC to close.");
             return;
         }
         status.Text = message ?? (list.Items.Count == 0 ? "No app matches" : Counted() + (Counted() == 1 ? " app" : " apps")) +

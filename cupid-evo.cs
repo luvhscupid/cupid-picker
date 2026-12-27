@@ -68,13 +68,37 @@ static class Icons
     // Null when Windows has no icon for the app; the row then shows only its name.
     public static ImageSource Load(string target)
     {
+        // An app without a large icon gets its small one in the middle of an empty frame; its real size fills the tile better.
+        var large = Load(target, 96);
+        if (large == null || Fills(large)) return large;
+        return new[] { 48, 32 }.Select(size => Load(target, size)).FirstOrDefault(i => i != null && Fills(i)) ?? large;
+    }
+
+    static bool Fills(BitmapSource icon)
+    {
+        int width = icon.PixelWidth, height = icon.PixelHeight, edge = 1 + width / 24; // the frame is drawn along the edge
+        var pixels = new byte[width * height * 4];
+        new FormatConvertedBitmap(icon, PixelFormats.Bgra32, null, 0).CopyPixels(pixels, width * 4, 0);
+        int first = width, last = 0, highest = height, lowest = 0;
+        for (int y = edge; y < height - edge; y++)
+            for (int x = edge; x < width - edge; x++)
+                if (pixels[(y * width + x) * 4 + 3] > 40)
+                {
+                    first = Math.Min(first, x); last = Math.Max(last, x);
+                    highest = Math.Min(highest, y); lowest = Math.Max(lowest, y);
+                }
+        return Math.Max(last - first, lowest - highest) > width * 0.6;
+    }
+
+    static BitmapSource Load(string target, int size)
+    {
         const int iconOnly = 4;
         IntPtr bitmap = IntPtr.Zero;
         try
         {
             IShellItemImageFactory item;
             SHCreateItemFromParsingName(target, IntPtr.Zero, typeof(IShellItemImageFactory).GUID, out item);
-            if (item.GetImage(new IconSize { Width = 64, Height = 64 }, iconOnly, out bitmap) != 0) return null;
+            if (item.GetImage(new IconSize { Width = size, Height = size }, iconOnly, out bitmap) != 0) return null;
             return ToImage(bitmap);
         }
         catch (Exception e)
@@ -85,7 +109,7 @@ static class Icons
         finally { if (bitmap != IntPtr.Zero) DeleteObject(bitmap); }
     }
 
-    public static ImageSource ToImage(IntPtr bitmap)
+    public static BitmapSource ToImage(IntPtr bitmap)
     {
         var image = Imaging.CreateBitmapSourceFromHBitmap(bitmap, IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
         image.Freeze();
@@ -256,7 +280,7 @@ static class Apps
     }
 
     public const string Newest = "Newest";
-    const int NewestCount = 7; // one line
+    const int NewestCount = 7; // one line at the standard size
 
     // What the grid shows: the newest apps, then group by group, the user's own order first, then alphabetical.
     public static List<AppEntry> Home(IEnumerable<AppEntry> apps, bool showHidden, Arrangement order)
@@ -349,9 +373,10 @@ static class Apps
     static bool GridSteps()
     {
         var sizes = new[] { 9, 2, 7 }; // lines of 7, 2 | 2 | 7
-        Func<int, int, int> step = (from, lines) => Grid7.Step(sizes, from, lines);
+        Func<int, int, int> step = (from, lines) => TileGrid.Step(sizes, 7, from, lines);
         return step(0, 1) == 7 && step(5, 1) == 8 && step(8, 1) == 10 && step(10, 1) == 12 && step(17, -1) == 10
-            && step(9, -1) == 7 && step(3, -1) == 3 && step(17, 1) == 17;
+            && step(9, -1) == 7 && step(3, -1) == 3 && step(17, 1) == 17
+            && TileGrid.Step(sizes, 4, 1, 1) == 5 && TileGrid.Step(sizes, 4, 5, 1) == 8;
     }
 
     static bool LoneTaps()
@@ -427,7 +452,7 @@ static class Store
 class Settings
 {
     static readonly string[] names = { "size", "smooth", "speed", "clear" };
-    static readonly double[] lowest = { 75, 0, 50, 0 }, highest = { 150, 100, 200, 60 }, standard = { 100, 27, 100, 34 };
+    static readonly double[] lowest = { 70, 0, 50, 0 }, highest = { 170, 100, 200, 60 }, standard = { 100, 27, 100, 34 };
 
     readonly string file;
     public readonly double[] Values = (double[])standard.Clone();
@@ -445,8 +470,9 @@ class Settings
         }
     }
 
-    public const double Largest = 1.5;
+    // The size of the apps in the grid. As designed: icons of 46, 7 in a line.
     public double Scale { get { return Values[0] / 100; } }
+    public int Columns { get { return (int)Math.Round(7 / Scale); } }
     public double Damping { get { return 0.3 + 0.7 * Values[1] / 100; } } // 1: no bounce at all
     public double Speed { get { return Values[2] / 100; } }
     public double Tint { get { return 1 - Values[3] / 100; } }                                // behind text
@@ -463,11 +489,11 @@ class Settings
         try
         {
             var fresh = new Settings(file);
-            bool designed = fresh.Scale == 1 && fresh.Speed == 1 && Math.Abs(fresh.Damping - 0.49) < 0.002
+            bool designed = fresh.Scale == 1 && fresh.Columns == 7 && fresh.Speed == 1 && Math.Abs(fresh.Damping - 0.49) < 0.002
                 && Math.Abs(fresh.Tint - 0.66) < 0.001 && Math.Abs(fresh.RimTint - 0.44) < 0.001;
             fresh.Values[0] = 125;
             fresh.Values[3] = 12.5;
-            bool saved = fresh.Save() && new Settings(file).Values.SequenceEqual(fresh.Values);
+            bool saved = fresh.Columns == 6 && fresh.Save() && new Settings(file).Values.SequenceEqual(fresh.Values);
             File.WriteAllText(file, "size=4000\nspeed=x\nnonsense");
             return designed && saved && new Settings(file).Values.SequenceEqual(standard);
         }
@@ -643,18 +669,16 @@ static class Categories
     }
 }
 
-static class Grid7
+static class TileGrid
 {
-    const int Columns = 7; // also in picker.xaml: 78 wide or more, as in the original design
-
     // The item one line up (-1) or down (1), in the same column or the last one of a shorter line. Each group starts a new line.
-    public static int Step(IEnumerable<int> groupSizes, int index, int lines)
+    public static int Step(IEnumerable<int> groupSizes, int columns, int index, int lines)
     {
         var starts = new List<int>();
         int total = 0;
         foreach (int size in groupSizes)
         {
-            for (int at = 0; at < size; at += Columns) starts.Add(total + at);
+            for (int at = 0; at < size; at += columns) starts.Add(total + at);
             total += size;
         }
         int line = starts.FindLastIndex(s => s <= index), next = line + lines;
@@ -835,7 +859,6 @@ class Picker : Window
     // Sizes from the original design. The see-through margin leaves room for the bounce and the shadow.
     const double PanelWidth = 620, FullHeight = 560, BarHeight = 60, RowHeight = 56, ListEdge = 4, StatusHeight = 32;
     const double MarginSide = 60, MarginTop = 30, MarginBottom = 100;
-    double marginSide = MarginSide, marginTop = MarginTop; // at the largest size; wider at the others
     const double PourDelay = 0.17;
 
     readonly TextBox search;
@@ -857,7 +880,6 @@ class Picker : Window
     readonly Slider[] sliders;
     readonly TextBlock[] values;
     bool setting, filling;
-    double room = 1; // the largest size the window has space for
     Spring ghostX, ghostY;
     AppEntry landing; // let go, and still gliding to its place
     readonly ListBox rows, tiles, chips;
@@ -865,7 +887,6 @@ class Picker : Window
     readonly TextBlock status, hint;
     readonly FrameworkElement content, home;
     readonly Rectangle glass = new Rectangle();
-    readonly ScaleTransform zoom = new ScaleTransform(); // the chosen size; everything inside keeps its own units
     readonly RectangleGeometry shape = new RectangleGeometry();
     readonly GlassEffect effect;
     readonly IntPtr handle;
@@ -891,6 +912,8 @@ class Picker : Window
         settings = new Settings(settingsFile);
         Title = "cupid-evo";
         WindowStyle = WindowStyle.None;
+        Width = glass.Width = PanelWidth + 2 * MarginSide;
+        Height = glass.Height = FullHeight + MarginTop + MarginBottom;
         ResizeMode = ResizeMode.NoResize;
         AllowsTransparency = true;
         Background = Brushes.Transparent;
@@ -908,11 +931,13 @@ class Picker : Window
         status = (TextBlock)content.FindName("Status");
         hint = (TextBlock)content.FindName("Hint");
         content.Width = PanelWidth;
+        Canvas.SetLeft(content, MarginSide);
+        Canvas.SetTop(content, MarginTop);
 
         if (RenderCapability.IsPixelShaderVersionSupported(3, 0)) effect = new GlassEffect();
         var clipped = new Canvas { Clip = shape };
         clipped.Children.Add(content);
-        var root = new Grid { LayoutTransform = zoom };
+        var root = new Grid();
         root.Children.Add(glass);
         root.Children.Add(clipped);
         Content = root;
@@ -1059,15 +1084,9 @@ class Picker : Window
     {
         var toUnits = HwndSource.FromHwnd(handle).CompositionTarget.TransformFromDevice;
         var area = Forms.Screen.FromPoint(Forms.Cursor.Position).WorkingArea;
-        // Never larger than the screen minus 24. The window always has space for the largest size, so changing it needs no new window.
-        double most = Math.Min((area.Width * toUnits.M11 - 24) / PanelWidth, (area.Height * toUnits.M22 - 24) / FullHeight);
-        room = Math.Min(Settings.Largest, most);
-        sliders[0].Maximum = Math.Max(sliders[0].Minimum, room * 100);
-        Width = (PanelWidth + 2 * MarginSide) * room;
-        Height = (FullHeight + MarginTop + MarginBottom) * room;
         Left = (area.Left + area.Width / 2.0) * toUnits.M11 - Width / 2;
-        Top = (area.Top + area.Height / 2.0) * toUnits.M22 - (FullHeight / 2 + MarginTop) * room;
-        Zoom();
+        Top = (area.Top + area.Height / 2.0) * toUnits.M22 - FullHeight / 2 - MarginTop;
+        UseSettings();
 
         bool contrast = SystemParameters.HighContrast;
         bool light = WindowsSetting("AppsUseLightTheme");
@@ -1093,31 +1112,21 @@ class Picker : Window
         glass.Effect = effect;
     }
 
-    // Fits the panel into the window, around the same middle at every size.
-    void Zoom()
-    {
-        double scale = Math.Min(settings.Scale, room);
-        zoom.ScaleX = zoom.ScaleY = scale;
-        glass.Width = (PanelWidth + 2 * MarginSide) * room / scale;
-        glass.Height = (FullHeight + MarginTop + MarginBottom) * room / scale;
-        marginSide = (glass.Width - PanelWidth) / 2;
-        marginTop = (FullHeight / 2 + MarginTop) * room / scale - FullHeight / 2;
-        if (effect != null) effect.SetValue(GlassEffect.SizeProperty, new Point4D(glass.Width, glass.Height, settings.RimTint, settings.Tint));
-        Canvas.SetLeft(content, marginSide);
-        Canvas.SetTop(content, marginTop);
-    }
-
-    // Shows a change of the settings at once, without the springs.
     void UseSettings()
     {
-        for (int i = 0; i < sliders.Length; i++) values[i].Text = Math.Round(settings.Values[i]) + "%";
-        Zoom();
-        left.Target = marginSide;
-        right.Target = marginSide + PanelWidth;
-        top.Target = marginTop;
-        bottom.Target = marginTop + height;
-        left.Jump(); right.Jump(); top.Jump(); bottom.Jump();
-        Draw();
+        double icon = 46 * settings.Scale, corner = 13 * settings.Scale;
+        content.Resources["IconSize"] = icon;
+        content.Resources["IconShape"] = new RectangleGeometry(new Rect(0, 0, icon, icon), corner, corner);
+        content.Resources["TileText"] = Math.Max(11, Math.Min(15, 13 * settings.Scale));
+        if (!settings.Columns.Equals(content.Resources["Columns"]))
+        {
+            var before = TilePlaces();
+            content.Resources["Columns"] = settings.Columns;
+            tiles.UpdateLayout();
+            if (setting) SlideTiles(before, null);
+        }
+        if (effect != null) effect.SetValue(GlassEffect.SizeProperty, new Point4D(Width, Height, settings.RimTint, settings.Tint));
+        for (int i = 0; i < values.Length; i++) values[i].Text = Math.Round(settings.Values[i]) + "%";
         StartMoving();
     }
 
@@ -1146,7 +1155,6 @@ class Picker : Window
         setting = filling = true;
         for (int i = 0; i < sliders.Length; i++) sliders[i].Value = settings.Values[i];
         filling = false;
-        for (int i = 0; i < sliders.Length; i++) values[i].Text = Math.Round(sliders[i].Value) + "%";
         cover.Visibility = sheet.Visibility = Visibility.Visible;
         Pop(0.5, 1, 0, 1, 320, new BackEase { Amplitude = 0.5 });
         sliders[0].Focus();
@@ -1210,9 +1218,9 @@ class Picker : Window
 
     void AimAtBar()
     {
-        left.Target = marginSide + PanelWidth / 2 - 40;
-        right.Target = marginSide + PanelWidth / 2 + 40;
-        top.Target = bottom.Target = marginTop + BarHeight / 2;
+        left.Target = MarginSide + PanelWidth / 2 - 40;
+        right.Target = MarginSide + PanelWidth / 2 + 40;
+        top.Target = bottom.Target = MarginTop + BarHeight / 2;
     }
 
     void StartMoving()
@@ -1242,10 +1250,10 @@ class Picker : Window
         // Opening: a small bar widens to the search bar, then the rest pours down.
         if (open)
         {
-            left.Target = marginSide;
-            right.Target = marginSide + PanelWidth;
-            top.Target = marginTop;
-            bottom.Target = marginTop + (sinceOpen < PourDelay ? BarHeight : height);
+            left.Target = MarginSide;
+            right.Target = MarginSide + PanelWidth;
+            top.Target = MarginTop;
+            bottom.Target = MarginTop + (sinceOpen < PourDelay ? BarHeight : height);
         }
         else AimAtBar();
 
@@ -1257,7 +1265,7 @@ class Picker : Window
         if (!SystemParameters.ClientAreaAnimation)
         {
             sinceOpen = PourDelay;
-            if (open) bottom.Target = marginTop + height;
+            if (open) bottom.Target = MarginTop + height;
             left.Jump(); right.Jump(); top.Jump(); bottom.Jump();
         }
         if (dragging) DragStep(real);
@@ -1321,11 +1329,11 @@ class Picker : Window
     {
         var tile = tiles.ItemContainerGenerator.ContainerFromItem(app) as FrameworkElement;
         if (tile == null || !tile.IsVisible) return false;
-        var at = tile.TranslatePoint(new Point(tile.ActualWidth / 2 - 23, 11), content);
+        var at = tile.TranslatePoint(new Point(tile.ActualWidth / 2 - ghost.Width / 2, 11), content);
         ghostX.Target = at.X;
         ghostY.Target = at.Y;
         double top = tiles.TranslatePoint(new Point(), content).Y;
-        return at.Y > top - 46 && at.Y < top + tiles.ActualHeight;
+        return at.Y > top - ghost.Width && at.Y < top + tiles.ActualHeight;
     }
 
     // The dragged icon glides after the mouse, and into its place when it is let go. True when it has nothing left to do.
@@ -1378,8 +1386,8 @@ class Picker : Window
     {
         const double edge = 28, perSecond = 700, wait = 0.35;
         var at = Mouse.GetPosition(content);
-        ghostX.Target = at.X - 23;
-        ghostY.Target = at.Y - 23;
+        ghostX.Target = at.X - ghost.Width / 2;
+        ghostY.Target = at.Y - ghost.Width / 2;
         marker.Visibility = Visibility.Hidden;
         dropGroup = null;
 
@@ -1428,10 +1436,11 @@ class Picker : Window
         dropGroup = (string)groups[group].Name;
         var side = tile.TranslatePoint(new Point(after ? tile.ActualWidth : 0, 10), content);
         double top = tiles.TranslatePoint(new Point(), content).Y;
-        if (side.Y < top || side.Y + 66 > top + tiles.ActualHeight) return; // its line would lie outside the grid
+        double tall = tile.ActualHeight - 22;
+        if (side.Y < top || side.Y + tall > top + tiles.ActualHeight) return; // its line would lie outside the grid
         Canvas.SetLeft(marker, side.X - 1.5);
         Canvas.SetTop(marker, side.Y);
-        marker.Height = 66;
+        marker.Height = tall;
         marker.Visibility = Visibility.Visible;
     }
 
@@ -1555,7 +1564,7 @@ class Picker : Window
     {
         if (!SystemParameters.ClientAreaAnimation) return;
         tiles.UpdateLayout();
-        for (int i = 0; i < Math.Min(42, tiles.Items.Count); i++) // more than fit on the first screen
+        for (int i = 0; i < Math.Min(7 * settings.Columns, tiles.Items.Count); i++) // more than fit on the first screen
         {
             var tile = (FrameworkElement)tiles.ItemContainerGenerator.ContainerFromItem(tiles.Items[i]);
             if (tile == null) return;
@@ -1685,7 +1694,7 @@ class Picker : Window
     void Step(int columns, int lines)
     {
         Select(list == rows ? rows.SelectedIndex + lines
-            : lines == 0 ? tiles.SelectedIndex + columns : Grid7.Step(groups.Select(g => g.ItemCount), tiles.SelectedIndex, lines));
+            : lines == 0 ? tiles.SelectedIndex + columns : TileGrid.Step(groups.Select(g => g.ItemCount), settings.Columns, tiles.SelectedIndex, lines));
     }
 
     static ListBoxItem RowUnder(object source)

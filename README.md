@@ -13,7 +13,7 @@ To start it with Windows, tick "Start with Windows" in the tray menu; untick it 
 
 ## Settings
 Click the gear next to the search box, press Ctrl+comma, or choose "Settings..." in the tray menu. A small panel pops out, and every change shows at once behind it:
-- **Size** of the whole picker, never past the edge of the screen.
+- **Grid size**: how large the apps in the grid are, and so how many fit in a line (10 down to 4). The picker itself stays the same size.
 - **Smoothness** of the animation: low bounces, high glides without a bounce.
 - **Speed** of the animation.
 - **See-through**: how much of the screen shows through the glass. It does nothing when Windows' transparency is off. Very see-through glass can make text hard to read over a bright window.
@@ -21,7 +21,7 @@ Click the gear next to the search box, press Ctrl+comma, or choose "Settings..."
 Apply (or Enter) keeps the changes, in `%LOCALAPPDATA%\cupid-evo\settings.txt`. Cancel, Esc or closing the picker drops them.
 
 ## Newest
-The first line of the grid shows the seven apps installed last. They are in their own groups too, and an app that is only updated doesn't come back here. You can drag an app out of this line into a group, but not into it.
+The first group shows the seven apps installed last. They are in their own groups too, and an app that is only updated doesn't come back here. You can drag an app out of it into another group, but not into it.
 
 ## Your own order
 Drag an app to another place in the grid, or into another group. A line shows where it lands. Hold it over a category at the top to go there, or drop it on the category to put it last; empty categories appear at the end of that row while you drag. Esc stops a drag.

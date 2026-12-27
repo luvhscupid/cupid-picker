@@ -24,10 +24,9 @@
         <Setter.Value>
           <ControlTemplate TargetType="ListBoxItem">
             <StackPanel Background="Transparent" Margin="1">
-              <Image Source="{Binding Icon}" Width="46" Height="46" Margin="0,10,0,6" RenderOptions.BitmapScalingMode="HighQuality">
-                <Image.Clip><RectangleGeometry Rect="0,0,46,46" RadiusX="13" RadiusY="13"/></Image.Clip>
-              </Image>
-              <TextBlock Text="{Binding Label}" FontSize="13" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="2,0,2,8"/>
+              <Image Source="{Binding Icon}" Width="{DynamicResource IconSize}" Height="{DynamicResource IconSize}" Clip="{DynamicResource IconShape}"
+                     Margin="0,10,0,6" RenderOptions.BitmapScalingMode="HighQuality"/>
+              <TextBlock Text="{Binding Label}" FontSize="{DynamicResource TileText}" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="2,0,2,8"/>
             </StackPanel>
           </ControlTemplate>
         </Setter.Value>
@@ -155,7 +154,7 @@
     <ListBox x:Name="Tiles" Grid.Row="1" Margin="14,0,6,0" Background="Transparent" BorderThickness="0" Padding="0" Focusable="False"
              Foreground="{DynamicResource Text}" ItemContainerStyle="{StaticResource Tile}" AutomationProperties.Name="Apps by category"
              ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.CanContentScroll="False">
-      <ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="7" VerticalAlignment="Top"/></ItemsPanelTemplate></ListBox.ItemsPanel>
+      <ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="{DynamicResource Columns}" VerticalAlignment="Top"/></ItemsPanelTemplate></ListBox.ItemsPanel>
       <ListBox.GroupStyle>
         <GroupStyle>
           <GroupStyle.ContainerStyle>
@@ -180,7 +179,7 @@
   </Grid>
   <Canvas Grid.RowSpan="3" IsHitTestVisible="False" Panel.ZIndex="1">
     <Border x:Name="Marker" Width="3" CornerRadius="1.5" Background="{DynamicResource Text}" Visibility="Hidden"/>
-    <Image x:Name="Ghost" Width="46" Height="46" Opacity="0.9" RenderOptions.BitmapScalingMode="HighQuality" Visibility="Hidden"/>
+    <Image x:Name="Ghost" Width="{DynamicResource IconSize}" Height="{DynamicResource IconSize}" Opacity="0.9" RenderOptions.BitmapScalingMode="HighQuality" Visibility="Hidden"/>
   </Canvas>
   <StackPanel x:Name="Ask" Grid.Row="2" Panel.ZIndex="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,24,0" Visibility="Hidden">
     <Button x:Name="SaveOrder" Style="{StaticResource Pill}" Content="Save" ToolTip="Ctrl+S"/>
@@ -200,9 +199,9 @@
     <Border.RenderTransform><ScaleTransform x:Name="SettingsScale"/></Border.RenderTransform>
     <StackPanel>
       <DockPanel>
-        <TextBlock Text="Size" FontSize="15" Width="96" VerticalAlignment="Center"/>
+        <TextBlock Text="Grid size" FontSize="15" Width="96" VerticalAlignment="Center"/>
         <TextBlock x:Name="SizeText" DockPanel.Dock="Right" FontSize="15" Width="52" TextAlignment="Right" VerticalAlignment="Center"/>
-        <Slider x:Name="Size" Minimum="75" Maximum="150" AutomationProperties.Name="Size"/>
+        <Slider x:Name="Size" Minimum="70" Maximum="170" AutomationProperties.Name="Grid size"/>
       </DockPanel>
       <DockPanel>
         <TextBlock Text="Smoothness" FontSize="15" Width="96" VerticalAlignment="Center"/>

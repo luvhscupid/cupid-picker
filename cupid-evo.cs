@@ -452,10 +452,11 @@ static class Store
 class Settings
 {
     static readonly string[] names = { "size", "smooth", "speed", "clear" };
-    static readonly double[] lowest = { 70, 0, 50, 0 }, highest = { 170, 100, 200, 60 }, standard = { 100, 27, 100, 34 };
+    static readonly double[] lowest = { 70, 0, 50, 0 }, highest = { 170, 100, 200, 60 };
+    public static readonly double[] Standard = { 100, 27, 100, 34 };
 
     readonly string file;
-    public readonly double[] Values = (double[])standard.Clone();
+    public readonly double[] Values = (double[])Standard.Clone();
 
     public Settings(string file)
     {
@@ -495,7 +496,7 @@ class Settings
             fresh.Values[3] = 12.5;
             bool saved = fresh.Columns == 6 && fresh.Save() && new Settings(file).Values.SequenceEqual(fresh.Values);
             File.WriteAllText(file, "size=4000\nspeed=x\nnonsense");
-            return designed && saved && new Settings(file).Values.SequenceEqual(standard);
+            return designed && saved && new Settings(file).Values.SequenceEqual(Standard);
         }
         finally { File.Delete(file); }
     }
@@ -952,6 +953,7 @@ class Picker : Window
         ((Button)content.FindName("DropOrder")).Click += delegate { ForgetOrder(); };
         ((Button)content.FindName("Gear")).Click += delegate { if (setting) CancelSettings(); else ShowSettings(); };
         ((Button)content.FindName("ApplySettings")).Click += delegate { ApplySettings(); };
+        ((Button)content.FindName("ResetSettings")).Click += delegate { FillSliders(Settings.Standard); UseSliders(); };
         ((Button)content.FindName("CancelSettings")).Click += delegate { CancelSettings(); };
         sheet = (FrameworkElement)content.FindName("Settings");
         sheetScale = (ScaleTransform)content.FindName("SettingsScale");
@@ -1130,6 +1132,13 @@ class Picker : Window
         StartMoving();
     }
 
+    void FillSliders(double[] from)
+    {
+        filling = true;
+        for (int i = 0; i < sliders.Length; i++) sliders[i].Value = from[i];
+        filling = false;
+    }
+
     void UseSliders()
     {
         for (int i = 0; i < sliders.Length; i++) settings.Values[i] = sliders[i].Value;
@@ -1152,9 +1161,8 @@ class Picker : Window
         if (!open) ShowPicker();
         StopDrag();
         search.Clear();
-        setting = filling = true;
-        for (int i = 0; i < sliders.Length; i++) sliders[i].Value = settings.Values[i];
-        filling = false;
+        setting = true;
+        FillSliders(settings.Values);
         cover.Visibility = sheet.Visibility = Visibility.Visible;
         Pop(0.5, 1, 0, 1, 320, new BackEase { Amplitude = 0.5 });
         sliders[0].Focus();

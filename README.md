@@ -18,7 +18,7 @@ Click the gear next to the search box, press Ctrl+comma, or choose "Settings..."
 - **Speed** of the animation.
 - **See-through**: how much of the screen shows through the glass. It does nothing when Windows' transparency is off. Very see-through glass can make text hard to read over a bright window.
 
-Apply (or Enter) keeps the changes, in `%LOCALAPPDATA%\cupid-evo\settings.txt`. Cancel, Esc or closing the picker drops them.
+Reset moves all four back to the standard; your own order and the favorites stay. Apply (or Enter) keeps the changes, in `%LOCALAPPDATA%\cupid-evo\settings.txt`. Cancel, Esc or closing the picker drops them.
 
 ## Newest
 The first group shows the seven apps installed last. They are in their own groups too, and an app that is only updated doesn't come back here. You can drag an app out of it into another group, but not into it.

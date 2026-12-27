@@ -218,10 +218,11 @@
         <TextBlock x:Name="ClearText" DockPanel.Dock="Right" FontSize="15" Width="52" TextAlignment="Right" VerticalAlignment="Center"/>
         <Slider x:Name="Clear" Minimum="0" Maximum="60" AutomationProperties.Name="See-through"/>
       </DockPanel>
-      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
-        <Button x:Name="CancelSettings" Content="Cancel" Style="{StaticResource Pill}" Focusable="True"/>
-        <Button x:Name="ApplySettings" Content="Apply" Style="{StaticResource Pill}" Focusable="True"/>
-      </StackPanel>
+      <DockPanel LastChildFill="False" Margin="0,8,0,0">
+        <Button x:Name="ResetSettings" Content="Reset" Style="{StaticResource Pill}" Focusable="True" Margin="0" ToolTip="Back to the standard settings"/>
+        <Button x:Name="ApplySettings" Content="Apply" Style="{StaticResource Pill}" Focusable="True" DockPanel.Dock="Right" TabIndex="2"/>
+        <Button x:Name="CancelSettings" Content="Cancel" Style="{StaticResource Pill}" Focusable="True" DockPanel.Dock="Right" TabIndex="1"/>
+      </DockPanel>
     </StackPanel>
   </Border>
 </Grid>

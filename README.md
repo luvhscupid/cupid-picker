@@ -15,6 +15,11 @@ To start it with Windows, tick "Start with Windows" in the tray menu; untick it 
 Click the gear next to the search box, press Ctrl+comma, or choose "Settings..." in the tray menu. Pick a size (small, medium or big; the whole picker scales, never past the edge of the screen) and a font. Symbol fonts are left out.
 The choice is kept in `%LOCALAPPDATA%\cupid-evo\settings.txt`.
 
+## Your own order
+Drag an app to another place in the grid, or into another group. A line shows where it lands. Hold it over a category at the top to go there, or drop it on the category to put it last; empty categories appear at the end of that row while you drag. Esc stops a drag.
+After a change the bottom line asks "Save the new order?". Save (or Ctrl+S) keeps it. "Don't save", or closing the picker, brings back the order saved last.
+Groups you never drop into keep sorting themselves. The order is kept in `%LOCALAPPDATA%\cupid-evo\order.txt`; quit cupid-evo and delete it to go back to the automatic order.
+
 ## Categories
 `categories.txt` holds one category per line, in the order shown, each with the starts of the app names that belong there. The longest match wins. Run `build.cmd` after changing it (quit cupid-evo first).
 Without a match, Steam and Epic games go to Games, programs in the Windows folder to Windows tools, other programs made by Microsoft to Microsoft, and the rest to Other.
@@ -39,4 +44,4 @@ The glass is a still picture of the screen behind the list, taken as it opens an
 It follows Windows' light or dark app mode, and turns plain when transparency is off or a contrast theme is on. The motion stops when Windows' animation effects are off.
 
 ## Not there yet
-Searching files, a Recent row, and moving an app to another category with a right-click.
+Searching files, and a Recent row.

@@ -31,7 +31,8 @@ class AppEntry : INotifyPropertyChanged
     public string Name, Id, Target; // Target is what Windows opens
     public bool Shortcut;            // found by Everything; shown only while typing
     public bool Hidden;              // an uninstaller, manual or web link
-    public string Category { get; set; }
+    public string Category;          // where the rules put it
+    public string Group { get; set; } // where the grid shows it
     public string Label { get; set; }
     public ImageSource Icon { get; private set; }
     public event PropertyChangedEventHandler PropertyChanged;
@@ -208,10 +209,12 @@ static class Apps
         using (Process.Start(new ProcessStartInfo(app.Target) { UseShellExecute = true })) { }
     }
 
-    // What the grid shows: category by category, alphabetical inside each.
-    public static List<AppEntry> Home(IEnumerable<AppEntry> apps, bool showHidden)
+    // What the grid shows: group by group, the user's own order first, then alphabetical.
+    public static List<AppEntry> Home(IEnumerable<AppEntry> apps, bool showHidden, Arrangement order)
     {
-        return apps.Where(a => !a.Shortcut && (showHidden || !a.Hidden)).OrderBy(a => Categories.Order(a.Category)).ToList();
+        var shown = apps.Where(a => !a.Shortcut && (showHidden || !a.Hidden)).ToList();
+        foreach (var app in shown) app.Group = order.GroupOf(app);
+        return shown.OrderBy(a => Categories.Order(a.Group)).ThenBy(a => order.PlaceOf(a)).ToList();
     }
 
     public static List<AppEntry> Search(IEnumerable<AppEntry> apps, string text, History history)
@@ -250,7 +253,7 @@ static class Apps
     static bool ShortcutsOnlyWhenTyping()
     {
         var both = new[] { new AppEntry { Name = "Game", Id = "1", Shortcut = true }, new AppEntry { Name = "Games", Id = "2" }, new AppEntry { Name = "Gamma", Id = "3" } };
-        return Home(both, false).Count == 2 && string.Join("|", Search(both, "ga", new History(null)).Select(a => a.Name)) == "Games|Gamma|Game";
+        return Home(both, false, new Arrangement(null)).Count == 2 && string.Join("|", Search(both, "ga", new History(null)).Select(a => a.Name)) == "Games|Gamma|Game";
     }
 
     static bool Favorites()
@@ -323,7 +326,7 @@ static class Apps
             && find("code vis") == "Visual Studio Code"
             && find("vsc") == "Visual Studio Code"
             && find("zzz") == ""
-            && ShortcutsOnlyWhenTyping() && Favorites() && Settings.SelfTest() && Categories.SelfTest() && GridSteps() && LoneTaps() && SpringSettles();
+            && ShortcutsOnlyWhenTyping() && Favorites() && Settings.SelfTest() && Arrangement.SelfTest() && Categories.SelfTest() && GridSteps() && LoneTaps() && SpringSettles();
     }
 }
 
@@ -399,6 +402,66 @@ class Settings
     }
 }
 
+// The user's own order. Only groups that were dragged into are listed; the others keep following the rules.
+class Arrangement
+{
+    readonly string file;
+    readonly List<KeyValuePair<string, string>> places = new List<KeyValuePair<string, string>>(); // app, group; in order
+
+    public Arrangement(string file)
+    {
+        this.file = file;
+        foreach (var line in Store.Read(file))
+        {
+            var parts = line.Split(new[] { '\t' }, 2);
+            if (parts.Length == 2 && Categories.Order(parts[0]) >= 0) places.Add(new KeyValuePair<string, string>(parts[1], parts[0]));
+        }
+    }
+
+    public string GroupOf(AppEntry app)
+    {
+        int at = places.FindIndex(p => p.Key == app.Id);
+        return at < 0 ? app.Category : places[at].Value;
+    }
+
+    // Apps installed since then come last in their group.
+    public int PlaceOf(AppEntry app)
+    {
+        int at = places.FindIndex(p => p.Key == app.Id);
+        return at < 0 ? int.MaxValue : at;
+    }
+
+    // Puts these apps in this group, in this order.
+    public void Set(string group, List<string> ids)
+    {
+        places.RemoveAll(p => ids.Contains(p.Key));
+        places.InsertRange(0, ids.Select(id => new KeyValuePair<string, string>(id, group)));
+    }
+
+    public bool Save() { return Store.Write(file, places.Select(p => p.Value + "\t" + p.Key)); }
+
+    public static bool SelfTest()
+    {
+        string file = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "cupid-evo-test-" + Guid.NewGuid().ToString("N") + ".txt");
+        try
+        {
+            var apps = "abcd".Select(c => new AppEntry { Name = c.ToString(), Id = c.ToString(), Category = c == 'd' ? "Games" : "Work" }).ToList();
+            var order = new Arrangement(file);
+            Func<Arrangement, string> show = o => string.Join(" ", Apps.Home(apps, false, o).Select(a => a.Group[0] + a.Name));
+            bool plain = show(order) == "Wa Wb Wc Gd";
+            order.Set("Work", new List<string> { "c", "a", "b" });
+            order.Set("Games", new List<string> { "a", "d" });
+            bool moved = show(order) == "Wc Wb Ga Gd", unsaved = show(new Arrangement(file)) == "Wa Wb Wc Gd";
+            order.Save();
+            apps.Insert(0, new AppEntry { Name = "New", Id = "n", Category = "Work" });
+            bool added = show(new Arrangement(file)) == "Wc Wb WNew Ga Gd";
+            File.AppendAllText(file, "No such group\tb\nnonsense");
+            return plain && moved && unsaved && added && show(new Arrangement(file)) == "Wc Wb WNew Ga Gd";
+        }
+        finally { File.Delete(file); }
+    }
+}
+
 // Which apps were opened here, and how often lately. Never what was typed. It stays in one small file on this PC.
 class History
 {
@@ -466,6 +529,7 @@ static class Categories
         names.Add(Other);
     }
 
+    public static IEnumerable<string> All { get { return names; } }
     public static int Order(string category) { return names.IndexOf(category); }
 
     // The longest rule wins, so "Windows Performance" can differ from "Windows".
@@ -703,6 +767,16 @@ class Picker : Window
     readonly TextBox search;
     readonly History history;
     readonly Settings settings;
+    readonly string orderFile;
+    readonly FrameworkElement ask, marker;
+    readonly Image ghost;
+    Arrangement order;
+    bool unsaved, dragging;
+    AppEntry grabbed;     // pressed or being dragged
+    Point pressedAt;
+    string dropGroup;     // null: letting go here changes nothing
+    int dropIndex, waitingChip;
+    double waited;
     SettingsWindow settingsWindow;
     readonly ListBox rows, tiles, chips;
     readonly Droplet[] droplets;
@@ -726,8 +800,10 @@ class Picker : Window
     Point lastMouse;
     Spring left, top, right, bottom, glide;
 
-    public Picker(History history, Settings settings)
+    public Picker(History history, Settings settings, string orderFile)
     {
+        this.orderFile = orderFile;
+        order = new Arrangement(orderFile);
         this.history = history;
         this.settings = settings;
         Title = "cupid-evo";
@@ -765,15 +841,36 @@ class Picker : Window
         // Windows' word suggestions would cover the box and swallow the first Esc.
         // shortcut: this also turns off Chinese, Japanese and Korean typing here, revisit if app names need it.
         InputMethod.SetIsInputMethodEnabled(search, false);
+        ask = (FrameworkElement)content.FindName("Ask");
+        marker = (FrameworkElement)content.FindName("Marker");
+        ghost = (Image)content.FindName("Ghost");
+        ((Button)content.FindName("SaveOrder")).Click += delegate { SaveOrder(); };
+        ((Button)content.FindName("DropOrder")).Click += delegate { ForgetOrder(); };
         ((Button)content.FindName("Gear")).Click += delegate { ShowSettings(); };
         search.TextChanged += delegate { typed = true; Refilter(null); };
+        // A list that holds the mouse scrolls by itself, so the area around it holds it instead.
+        home.PreviewMouseMove += (s, e) =>
+        {
+            if (e.LeftButton != MouseButtonState.Pressed && !dragging) grabbed = null;
+            if (grabbed != null && !dragging && (e.GetPosition(tiles) - pressedAt).Length > 6) StartDrag();
+        };
+        home.PreviewMouseLeftButtonUp += (s, e) => { if (dragging) { FinishDrag(); e.Handled = true; } };
+        home.LostMouseCapture += (s, e) => { if (e.OriginalSource == home) StopDrag(); };
         foreach (var each in new[] { rows, tiles })
         {
+            each.PreviewMouseLeftButtonDown += (s, e) =>
+            {
+                var row = RowUnder(e.OriginalSource);
+                grabbed = row == null ? null : (AppEntry)row.Content;
+                pressedAt = e.GetPosition(tiles);
+            };
             each.PreviewMouseMove += OnListMouseMove;
             each.PreviewMouseLeftButtonUp += (s, e) =>
             {
                 var row = RowUnder(e.OriginalSource);
-                if (row == null) return;
+                bool same = row != null && row.Content == grabbed; // not after a drag stopped with Esc
+                grabbed = null;
+                if (!same) return;
                 row.IsSelected = true;
                 OpenSelected();
             };
@@ -829,6 +926,7 @@ class Picker : Window
             Hide();
             DwmFlush(); // waits until the window is really off the screen
         }
+        if (unsaved) ForgetOrder();
         search.Clear();
         typed = false;
         Refilter(null);
@@ -858,6 +956,7 @@ class Picker : Window
     void HidePicker()
     {
         if (!open) return;
+        StopDrag();
         open = false;
         StartMoving();
     }
@@ -990,7 +1089,8 @@ class Picker : Window
             if (open) bottom.Target = MarginTop + height;
             left.Jump(); right.Jump(); top.Jump(); bottom.Jump();
         }
-        bool restsInside = Glide(seconds);
+        if (dragging) DragStep(seconds);
+        bool restsInside = Glide(seconds) && !dragging;
         foreach (var droplet in droplets) restsInside &= droplet.Move(seconds);
         Draw();
 
@@ -1024,6 +1124,153 @@ class Picker : Window
         if (glide.Resting || !SystemParameters.ClientAreaAnimation) glide.Jump();
         ViewerOf(tiles).ScrollToVerticalOffset(glide.Value);
         return false;
+    }
+
+    void StartDrag()
+    {
+        dragging = true;
+        waitingChip = -1;
+        ghost.Source = grabbed.Icon;
+        // Empty categories join at the end of the row, so an app can be dropped on them too.
+        chips.ItemsSource = groups.Select(g => new { Name = (string)g.Name })
+            .Concat(Categories.All.Where(c => groups.All(g => (string)g.Name != c)).Select(c => new { Name = c })).ToList();
+        MarkChip();
+        Fade(grabbed, 0.3);
+        home.CaptureMouse();
+        StartMoving();
+    }
+
+    void Fade(AppEntry app, double opacity)
+    {
+        var tile = tiles.ItemContainerGenerator.ContainerFromItem(app) as FrameworkElement;
+        if (tile == null) return;
+        tile.BeginAnimation(OpacityProperty, null); // the opening animation still holds it
+        tile.Opacity = opacity;
+    }
+
+    void StopDrag()
+    {
+        if (!dragging) return;
+        dragging = false;
+        ghost.Visibility = marker.Visibility = Visibility.Hidden;
+        Fade(grabbed, 1);
+        grabbed = null;
+        home.ReleaseMouseCapture();
+        pinned = -1;
+        chips.ItemsSource = groups;
+        MarkChip();
+        StartMoving();
+    }
+
+    static bool Inside(FrameworkElement area, Point at) { return at.X >= 0 && at.Y >= 0 && at.X < area.ActualWidth && at.Y < area.ActualHeight; }
+
+    // Runs on every picture while an app is dragged, so scrolling goes on under a still mouse.
+    void DragStep(double seconds)
+    {
+        const double edge = 28, perSecond = 700, wait = 0.35;
+        var at = Mouse.GetPosition(content);
+        Canvas.SetLeft(ghost, at.X - 23);
+        Canvas.SetTop(ghost, at.Y - 23);
+        ghost.Visibility = Visibility.Visible;
+        marker.Visibility = Visibility.Hidden;
+        dropGroup = null;
+
+        at = Mouse.GetPosition(chips);
+        if (Inside(chips, at))
+        {
+            int way = at.X < edge ? -1 : at.X > chips.ActualWidth - edge ? 1 : 0;
+            if (way != 0) ViewerOf(chips).ScrollToHorizontalOffset(ViewerOf(chips).HorizontalOffset + way * perSecond / 2 * seconds);
+            var chip = RowUnder(chips.InputHitTest(at));
+            int index = chip == null ? -1 : chips.ItemContainerGenerator.IndexFromContainer(chip);
+            waited = index == waitingChip ? waited + seconds : 0;
+            waitingChip = index;
+            if (index < 0) return;
+            dropGroup = ((dynamic)chip.Content).Name;
+            dropIndex = int.MaxValue;
+            if (waited > wait && index < groups.Count && pinned != index) GoToGroup(index);
+            return;
+        }
+        waitingChip = -1;
+
+        at = Mouse.GetPosition(tiles);
+        if (!Inside(tiles, at)) return;
+        int scroll = at.Y < edge ? -1 : at.Y > tiles.ActualHeight - edge ? 1 : 0;
+        if (scroll != 0)
+        {
+            pinned = -1;
+            ViewerOf(tiles).ScrollToVerticalOffset(ViewerOf(tiles).VerticalOffset + scroll * perSecond * seconds);
+        }
+        var tile = RowUnder(tiles.InputHitTest(at));
+        int group;
+        bool after = true;
+        if (tile != null)
+        {
+            group = groups.ToList().FindIndex(g => g.Items.Contains(tile.Content));
+            after = at.X > tile.TranslatePoint(new Point(tile.ActualWidth / 2, 0), tiles).X;
+            dropIndex = groups[group].Items.IndexOf(tile.Content) + (after ? 1 : 0);
+        }
+        else // beside the last app of a group, or on its heading
+        {
+            group = Math.Max(0, Enumerable.Range(0, groups.Count).LastOrDefault(i => GroupTop(i) <= at.Y));
+            dropIndex = groups[group].ItemCount;
+            tile = (ListBoxItem)tiles.ItemContainerGenerator.ContainerFromItem(groups[group].Items.Last());
+        }
+        dropGroup = (string)groups[group].Name;
+        var side = tile.TranslatePoint(new Point(after ? tile.ActualWidth : 0, 10), content);
+        double top = tiles.TranslatePoint(new Point(), content).Y;
+        if (side.Y < top || side.Y + 66 > top + tiles.ActualHeight) return; // its line would lie outside the grid
+        Canvas.SetLeft(marker, side.X - 1.5);
+        Canvas.SetTop(marker, side.Y);
+        marker.Height = 66;
+        marker.Visibility = Visibility.Visible;
+    }
+
+    void FinishDrag()
+    {
+        DragStep(0);
+        var app = grabbed;
+        string to = dropGroup;
+        bool onChip = dropIndex == int.MaxValue;
+        StopDrag();
+        if (to == null) return;
+        var target = groups.FirstOrDefault(g => (string)g.Name == to);
+        var before = target == null ? new List<AppEntry>() : target.Items.Cast<AppEntry>().ToList();
+        int old = before.IndexOf(app), index = Math.Min(dropIndex, before.Count);
+        var now = before.ToList();
+        now.Insert(index, app);
+        if (old >= 0) now.RemoveAt(old < index ? old : old + 1);
+        if (now.SequenceEqual(before)) return;
+
+        order.Set(to, now.Select(a => a.Id).ToList());
+        unsaved = true;
+        ShowOrder(app, !onChip);
+    }
+
+    void ShowOrder(AppEntry select, bool stay)
+    {
+        double offset = ViewerOf(tiles).VerticalOffset;
+        tiles.SelectedItem = select;
+        FillGrid();
+        tiles.UpdateLayout();
+        if (stay) ViewerOf(tiles).ScrollToVerticalOffset(offset);
+        else Select(tiles.SelectedIndex);
+    }
+
+    void SaveOrder()
+    {
+        if (!unsaved) return;
+        bool saved = order.Save();
+        if (saved) unsaved = false;
+        ShowStatus();
+        if (!saved) status.Text = "Could not save the order. Try again?";
+    }
+
+    // Back to the order saved last.
+    void ForgetOrder()
+    {
+        order = new Arrangement(orderFile);
+        unsaved = false;
+        if (open && list == tiles) ShowOrder((AppEntry)tiles.SelectedItem, true); else FillGrid();
     }
 
     double GroupTop(int index)
@@ -1131,9 +1378,10 @@ class Picker : Window
 
     void FillGrid()
     {
+        StopDrag();
         var keep = list.SelectedItem as AppEntry;
-        var view = new ListCollectionView(Apps.Home(apps, showHidden));
-        view.GroupDescriptions.Add(new PropertyGroupDescription("Category"));
+        var view = new ListCollectionView(Apps.Home(apps, showHidden, order));
+        view.GroupDescriptions.Add(new PropertyGroupDescription("Group"));
         tiles.ItemsSource = view;
         chips.ItemsSource = groups = view.Groups.Cast<CollectionViewGroup>().ToList();
         chips.SelectedIndex = 0;
@@ -1142,6 +1390,7 @@ class Picker : Window
 
     void Refilter(AppEntry keep)
     {
+        StopDrag();
         bool typing = search.Text.Trim() != "";
         var found = typing ? Apps.Search(apps, search.Text, history) : new List<AppEntry>();
         var shown = found.Where(a => showHidden || !a.Hidden).ToList();
@@ -1162,6 +1411,8 @@ class Picker : Window
 
     void ShowStatus()
     {
+        ask.Visibility = unsaved ? Visibility.Visible : Visibility.Hidden;
+        if (unsaved) { status.Text = "Save the new order?"; return; }
         status.Text = message ?? (list.Items.Count == 0 ? "No app matches" : list.Items.Count + (list.Items.Count == 1 ? " app" : " apps")) +
             (hiddenMatches > 0 ? ", " + hiddenMatches + " hidden. " : ". ") +
             "cupid-evo is running: " + shownBy + " shows it, Enter opens, Esc hides.";
@@ -1195,7 +1446,7 @@ class Picker : Window
     {
         // Windows also reports a move when rows slide under a still mouse; only a real one may change the choice.
         var at = e.GetPosition(this);
-        bool moved = at != lastMouse;
+        bool moved = at != lastMouse && !dragging;
         lastMouse = at;
         var row = RowUnder(e.OriginalSource);
         if (!moved || row == null || row.IsSelected) return;
@@ -1205,7 +1456,9 @@ class Picker : Window
 
     void OnKey(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Escape) HidePicker();
+        if (dragging) { if (e.Key == Key.Escape) StopDrag(); }
+        else if (e.Key == Key.Escape) HidePicker();
+        else if (e.Key == Key.S && Keyboard.Modifiers == ModifierKeys.Control) SaveOrder();
         else if (e.Key == Key.OemComma && Keyboard.Modifiers == ModifierKeys.Control) ShowSettings();
         else if (e.Key == Key.Enter) OpenSelected();
         else if (e.Key == Key.Down) Step(0, 1);
@@ -1357,11 +1610,12 @@ static class Program
             }
 
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-            // --data <folder> keeps the launches and settings elsewhere, for testing.
+            // --data <folder> keeps the launches, settings and order elsewhere, for testing.
             int other = Array.IndexOf(args, "--data") + 1;
             string data = other > 0 && other < args.Length ? args[other] : System.IO.Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "cupid-evo");
-            var picker = new Picker(new History(System.IO.Path.Combine(data, "launches.txt")), new Settings(System.IO.Path.Combine(data, "settings.txt")));
+            var picker = new Picker(new History(System.IO.Path.Combine(data, "launches.txt")), new Settings(System.IO.Path.Combine(data, "settings.txt")),
+                System.IO.Path.Combine(data, "order.txt"));
             if (!picker.TakeShortcut())
             {
                 MessageBox.Show("Ctrl+Alt+P is already used by another program, so cupid-evo can't start.", "cupid-evo");

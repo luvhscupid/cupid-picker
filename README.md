@@ -5,15 +5,16 @@ Press a key, get every app on the PC (Store apps too) as icons grouped by catego
 1. Double-click `cupid-evo.exe`. The grid appears and says it is running. If the file isn't there yet, double-click `build.cmd` first; it needs nothing installed.
 2. Tap the **Windows key** any time to show the apps; tap it again to close it. **Ctrl+Alt+P** shows it too.
 3. Pick an app with the arrow keys and Enter, or click it. Click a category at the top to jump to it; the mouse wheel moves that row sideways.
-4. Type to switch to a list of matches; clear the text to get the grid back. Esc or a click on another window closes it.
+4. The button beside the gear, or F11, makes the picker bigger so more apps fit, and back again. It stays that way until you press it again.
+5. Type to switch to a list of matches; clear the text to get the grid back. Esc or a click on another window closes it.
 
 To quit, right-click the cupid-evo icon in the tray (it may be behind the `^` arrow).
 
 To start it with Windows, tick "Start with Windows" in the tray menu; untick it to stop that. It then starts quietly, without showing the apps. If you move the folder, start cupid-evo there once and tick it again.
 
 ## Settings
-Click the gear next to the search box, press Ctrl+comma, or choose "Settings..." in the tray menu. A small panel pops out, and every change shows at once behind it:
-- **Grid size**: how large the apps in the grid are, and so how many fit in a line (10 down to 4). The picker itself stays the same size.
+Click the gear next to the search box, press Ctrl+comma, or choose "Settings..." in the tray menu. A small panel pops out of the gear, and every change shows at once behind it:
+- **Grid size**: how large the apps in the grid are, and so how many fit in a line (10 down to 4). The picker itself stays the same size; the button beside the gear changes that.
 - **Smoothness** of the animation: low bounces, high glides without a bounce.
 - **Speed** of the animation.
 - **See-through**: how much of the screen shows through the glass. It does nothing when Windows' transparency is off. Very see-through glass can make text hard to read over a bright window.
@@ -48,6 +49,7 @@ If [Everything](https://www.voidtools.com) is running and its `es.exe` is on the
 What you type is never passed to Everything; cupid-evo asks it for all shortcuts and searches them itself.
 
 ## The look
+Where more apps follow above or below, the outermost ones blur and fade out instead of being cut off.
 The glass is a still picture of the screen behind the list, taken as it opens and dropped when it closes. It never leaves the PC.
 It follows Windows' light or dark app mode, and turns plain when transparency is off or a contrast theme is on. The motion stops when Windows' animation effects are off.
 

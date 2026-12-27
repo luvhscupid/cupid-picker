@@ -32,6 +32,26 @@
         </Setter.Value>
       </Setter>
     </Style>
+    <!-- The icon beside a category's name; a category added to categories.txt gets a tag. -->
+    <Style x:Key="CategoryIcon" TargetType="TextBlock">
+      <Setter Property="FontFamily" Value="Segoe Fluent Icons, Segoe MDL2 Assets"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="Margin" Value="0,0,8,0"/>
+      <Setter Property="Text" Value="&#xE8EC;"/>
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding Name}" Value="Newest"><Setter Property="Text" Value="&#xE896;"/></DataTrigger>
+        <DataTrigger Binding="{Binding Name}" Value="Internet"><Setter Property="Text" Value="&#xE774;"/></DataTrigger>
+        <DataTrigger Binding="{Binding Name}" Value="Chat"><Setter Property="Text" Value="&#xE8BD;"/></DataTrigger>
+        <DataTrigger Binding="{Binding Name}" Value="Work"><Setter Property="Text" Value="&#xE821;"/></DataTrigger>
+        <DataTrigger Binding="{Binding Name}" Value="Creative"><Setter Property="Text" Value="&#xE790;"/></DataTrigger>
+        <DataTrigger Binding="{Binding Name}" Value="Developer"><Setter Property="Text" Value="&#xE943;"/></DataTrigger>
+        <DataTrigger Binding="{Binding Name}" Value="Music and video"><Setter Property="Text" Value="&#xE8D6;"/></DataTrigger>
+        <DataTrigger Binding="{Binding Name}" Value="Games"><Setter Property="Text" Value="&#xE7FC;"/></DataTrigger>
+        <DataTrigger Binding="{Binding Name}" Value="Microsoft"><Setter Property="Text" Value="&#xE8A9;"/></DataTrigger>
+        <DataTrigger Binding="{Binding Name}" Value="Windows tools"><Setter Property="Text" Value="&#xE90F;"/></DataTrigger>
+        <DataTrigger Binding="{Binding Name}" Value="Other"><Setter Property="Text" Value="&#xE71D;"/></DataTrigger>
+      </Style.Triggers>
+    </Style>
     <Style x:Key="Chip" TargetType="ListBoxItem">
       <Setter Property="Focusable" Value="False"/>
       <Setter Property="AutomationProperties.Name" Value="{Binding Name}"/>
@@ -39,7 +59,10 @@
         <Setter.Value>
           <ControlTemplate TargetType="ListBoxItem">
             <Border Background="Transparent" Height="44" Margin="0,0,4,0" Padding="15,0">
-              <TextBlock Text="{Binding Name}" FontSize="15" VerticalAlignment="Center"/>
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Style="{StaticResource CategoryIcon}" FontSize="15"/>
+                <TextBlock Text="{Binding Name}" FontSize="15" VerticalAlignment="Center"/>
+              </StackPanel>
             </Border>
           </ControlTemplate>
         </Setter.Value>
@@ -84,6 +107,24 @@
         </Setter.Value>
       </Setter>
     </Style>
+    <Style x:Key="Round" TargetType="Button">
+      <Setter Property="Focusable" Value="False"/>
+      <Setter Property="Foreground" Value="{DynamicResource Text}"/>
+      <Setter Property="Width" Value="44"/>
+      <Setter Property="Height" Value="44"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Back" CornerRadius="22" Background="Transparent">
+              <TextBlock Text="{TemplateBinding Content}" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="18" Opacity="0.82" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Back" Property="Background" Value="{DynamicResource Drop}"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
     <Style TargetType="Slider">
       <Setter Property="Height" Value="44"/>
       <Setter Property="SmallChange" Value="5"/>
@@ -120,21 +161,12 @@
     <RowDefinition Height="32"/>
   </Grid.RowDefinitions>
   <TextBlock x:Name="Hint" Text="Search apps" FontSize="19" Opacity="0.82" Margin="28,0" VerticalAlignment="Center"/>
-  <TextBox x:Name="Search" FontSize="19" Margin="26,0,64,0" VerticalContentAlignment="Center" Background="Transparent" BorderThickness="0"
+  <TextBox x:Name="Search" FontSize="19" Margin="26,0,108,0" VerticalContentAlignment="Center" Background="Transparent" BorderThickness="0"
            Foreground="{DynamicResource Text}" CaretBrush="{DynamicResource Text}" AutomationProperties.Name="Search apps"/>
-  <Button x:Name="Gear" Focusable="False" Foreground="{DynamicResource Text}" HorizontalAlignment="Right" Margin="0,0,14,0" Width="44" Height="44" ToolTip="Settings (Ctrl+,)"
-          AutomationProperties.Name="Settings">
-    <Button.Template>
-      <ControlTemplate TargetType="Button">
-        <Border x:Name="Back" CornerRadius="22" Background="Transparent">
-          <TextBlock Text="&#xE713;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="18" Opacity="0.82" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-        </Border>
-        <ControlTemplate.Triggers>
-          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Back" Property="Background" Value="{DynamicResource Drop}"/></Trigger>
-        </ControlTemplate.Triggers>
-      </ControlTemplate>
-    </Button.Template>
-  </Button>
+  <StackPanel x:Name="Corner" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,14,0">
+    <Button x:Name="Grow" Style="{StaticResource Round}"/>
+    <Button x:Name="Gear" Style="{StaticResource Round}" Content="&#xE713;" ToolTip="Settings (Ctrl+,)" AutomationProperties.Name="Settings"/>
+  </StackPanel>
   <Grid x:Name="Home" Grid.Row="1">
     <Grid.RowDefinitions>
       <RowDefinition Height="48"/>
@@ -148,10 +180,11 @@
              ScrollViewer.HorizontalScrollBarVisibility="Hidden" ScrollViewer.VerticalScrollBarVisibility="Disabled" ScrollViewer.CanContentScroll="False">
       <ListBox.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate></ListBox.ItemsPanel>
     </ListBox>
-    <Canvas Grid.Row="1" Margin="14,0" ClipToBounds="True">
+    <Grid x:Name="TileArea" Grid.Row="1" Background="Transparent" ClipToBounds="True">
+    <Canvas Margin="14,0" ClipToBounds="True">
       <Border x:Name="TileDroplet" CornerRadius="18" Background="{DynamicResource Drop}" BorderBrush="{DynamicResource DropRim}" BorderThickness="1"/>
     </Canvas>
-    <ListBox x:Name="Tiles" Grid.Row="1" Margin="14,0,6,0" Background="Transparent" BorderThickness="0" Padding="0" Focusable="False"
+    <ListBox x:Name="Tiles" Margin="14,0,6,0" Background="Transparent" BorderThickness="0" Padding="0" Focusable="False"
              Foreground="{DynamicResource Text}" ItemContainerStyle="{StaticResource Tile}" AutomationProperties.Name="Apps by category"
              ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.CanContentScroll="False">
       <ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="{DynamicResource Columns}" VerticalAlignment="Top"/></ItemsPanelTemplate></ListBox.ItemsPanel>
@@ -165,7 +198,10 @@
                 <Setter.Value>
                   <ControlTemplate TargetType="GroupItem">
                     <StackPanel>
-                      <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="SemiBold" Opacity="0.82" Margin="8,12,8,4"/>
+                      <StackPanel Orientation="Horizontal" Opacity="0.82" Margin="8,12,8,4">
+                        <TextBlock Style="{StaticResource CategoryIcon}" FontSize="14"/>
+                        <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="SemiBold"/>
+                      </StackPanel>
                       <ItemsPresenter/>
                     </StackPanel>
                   </ControlTemplate>
@@ -176,6 +212,15 @@
         </GroupStyle>
       </ListBox.GroupStyle>
     </ListBox>
+    </Grid>
+  </Grid>
+  <Grid x:Name="RowArea" Grid.Row="1" Background="Transparent" ClipToBounds="True">
+  <Canvas Margin="14,0" ClipToBounds="True">
+    <Border x:Name="Droplet" CornerRadius="18" Background="{DynamicResource Drop}" BorderBrush="{DynamicResource DropRim}" BorderThickness="1"/>
+  </Canvas>
+  <ListBox x:Name="List" Margin="14,0,6,0" Background="Transparent" BorderThickness="0" Padding="0" Focusable="False"
+           Foreground="{DynamicResource Text}" HorizontalContentAlignment="Stretch" AutomationProperties.Name="Apps"
+           ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.ScrollUnit="Pixel"/>
   </Grid>
   <Canvas Grid.RowSpan="3" IsHitTestVisible="False" Panel.ZIndex="1">
     <Border x:Name="Marker" Width="3" CornerRadius="1.5" Background="{DynamicResource Text}" Visibility="Hidden"/>
@@ -185,18 +230,13 @@
     <Button x:Name="SaveOrder" Style="{StaticResource Pill}" Content="Save" ToolTip="Ctrl+S"/>
     <Button x:Name="DropOrder" Style="{StaticResource Pill}" Content="Don't save"/>
   </StackPanel>
-  <Canvas Grid.Row="1" Margin="14,0" ClipToBounds="True">
-    <Border x:Name="Droplet" CornerRadius="18" Background="{DynamicResource Drop}" BorderBrush="{DynamicResource DropRim}" BorderThickness="1"/>
-  </Canvas>
-  <ListBox x:Name="List" Grid.Row="1" Margin="14,0,6,0" Background="Transparent" BorderThickness="0" Padding="0" Focusable="False"
-           Foreground="{DynamicResource Text}" HorizontalContentAlignment="Stretch" AutomationProperties.Name="Apps"
-           ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.ScrollUnit="Pixel"/>
   <TextBlock x:Name="Status" Grid.Row="2" FontSize="13" Opacity="0.82" Margin="28,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
   <Border x:Name="Cover" Grid.Row="1" Grid.RowSpan="2" Panel.ZIndex="2" Background="Transparent" Visibility="Hidden"/>
-  <Border x:Name="Settings" Grid.Row="1" Grid.RowSpan="2" Panel.ZIndex="3" Width="420" HorizontalAlignment="Center" VerticalAlignment="Top" Padding="22,10,22,16"
+  <!-- RenderTransformOrigin is the middle of the gear, so the panel grows out of it. -->
+  <Border x:Name="Settings" Grid.Row="1" Grid.RowSpan="2" Panel.ZIndex="3" Width="350" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,0,14,0" Padding="20,8,20,14"
           CornerRadius="24" Background="{DynamicResource Sheet}" BorderBrush="{DynamicResource DropRim}" BorderThickness="1"
-          RenderTransformOrigin="1,0" Visibility="Hidden" KeyboardNavigation.TabNavigation="Cycle">
-    <Border.RenderTransform><ScaleTransform x:Name="SettingsScale"/></Border.RenderTransform>
+          RenderTransformOrigin="0.937,-0.13" Opacity="0" Visibility="Hidden" KeyboardNavigation.TabNavigation="Cycle">
+    <Border.RenderTransform><ScaleTransform x:Name="SettingsScale" ScaleX="0" ScaleY="0"/></Border.RenderTransform>
     <StackPanel>
       <DockPanel>
         <TextBlock Text="Grid size" FontSize="15" Width="96" VerticalAlignment="Center"/>

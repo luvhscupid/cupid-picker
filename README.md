@@ -21,8 +21,12 @@ Click the gear next to the search box, press Ctrl+comma, or choose "Settings..."
 
 Reset moves all four back to the standard; your own order and the favorites stay. Apply (or Enter) keeps the changes, in `%LOCALAPPDATA%\cupid-evo\settings.txt`. Cancel, Esc or closing the picker drops them.
 
+## Right-click
+Right-clicking an app, or the menu key or Shift+F10 on the chosen one, opens Windows' own menu for it: Run as administrator, Open file location, Uninstall and so on, plus Pin on top. Hold Shift for the extra entries.
+Windows decides what is in it, so Store apps have fewer entries. Properties shows the program's file; Store apps have none. A shortcut from Everything gets the full menu of a file, and Delete there deletes the shortcut.
+
 ## Pinned
-Right-click an app, or press Ctrl+P on the chosen one, to pin it; do it again to unpin it. This also works in the list while you type. Pinned apps come first in the grid, in the order you pinned them, and stay in their own groups too. The group is hidden while nothing is pinned.
+Right-click an app and choose "Pin in cupid-evo", or press Ctrl+P on the chosen one; do the same to unpin it. This also works in the list while you type. Pinned apps come first in the grid, in the order you pinned them, and stay in their own groups too. The group is hidden while nothing is pinned.
 Pins are kept in `%LOCALAPPDATA%\cupid-evo\pins.txt` at once. Reset in the settings leaves them alone.
 
 ## Newest

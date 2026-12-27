@@ -28,6 +28,7 @@ using Forms = System.Windows.Forms;
 class AppEntry : INotifyPropertyChanged
 {
     public string Name, Id, Target; // Target is what Windows opens
+    public string File = "";         // the program behind it; empty for Store apps
     public bool Shortcut;            // found by Everything; shown only while typing
     public bool Hidden;              // an uninstaller, manual or web link
     public string Category;          // where the rules put it
@@ -207,7 +208,7 @@ static class Apps
             string name = item.Name, id = item.Path, file = item.ExtendedProperty("System.Link.TargetParsingPath") as string ?? "";
             found.Add(new AppEntry
             {
-                Name = name, Id = id, Target = "shell:AppsFolder\\" + id,
+                Name = name, Id = id, Target = "shell:AppsFolder\\" + id, File = file,
                 Category = Categories.Of(name, file, id), Hidden = Categories.IsClutter(name, file),
                 Installed = InstalledOn(name, id, file, shortcuts)
             });
@@ -434,7 +435,7 @@ static class Apps
             && find("code vis") == "Visual Studio Code"
             && find("vsc") == "Visual Studio Code"
             && find("zzz") == ""
-            && ShortcutsOnlyWhenTyping() && NewestFirst() && Favorites() && Settings.SelfTest() && Arrangement.SelfTest() && Pins.SelfTest() && Categories.SelfTest() && GridSteps() && LoneTaps() && SpringSettles();
+            && ShortcutsOnlyWhenTyping() && NewestFirst() && Favorites() && Settings.SelfTest() && Arrangement.SelfTest() && Pins.SelfTest() && ShellMenu.SelfTest() && Categories.SelfTest() && GridSteps() && LoneTaps() && SpringSettles();
     }
 }
 
@@ -522,6 +523,148 @@ class Settings
             return designed && saved && new Settings(file).Values.SequenceEqual(Standard);
         }
         finally { File.Delete(file); }
+    }
+}
+
+// Windows' own right-click menu for an app, with pinning on top.
+class ShellMenu
+{
+    [ComImport, Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IShellItem
+    {
+        [PreserveSig] int BindToHandler(IntPtr context, [MarshalAs(UnmanagedType.LPStruct)] Guid handler, [MarshalAs(UnmanagedType.LPStruct)] Guid type,
+            [MarshalAs(UnmanagedType.IUnknown)] out object found);
+    }
+
+    [ComImport, Guid("000214e4-0000-0000-c000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IContextMenu
+    {
+        [PreserveSig] int QueryContextMenu(IntPtr menu, uint at, uint first, uint last, uint flags);
+        [PreserveSig] int InvokeCommand(ref Command command);
+        [PreserveSig] int GetCommandString(IntPtr id, uint kind, IntPtr reserved, [MarshalAs(UnmanagedType.LPWStr)] System.Text.StringBuilder text, uint length);
+    }
+
+    // Repeats the methods it inherits; that is how .NET counts them.
+    [ComImport, Guid("bcfce0a0-ec17-11d0-8d10-00a0c90f2719"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IContextMenu3
+    {
+        [PreserveSig] int QueryContextMenu(IntPtr menu, uint at, uint first, uint last, uint flags);
+        [PreserveSig] int InvokeCommand(ref Command command);
+        [PreserveSig] int GetCommandString(IntPtr id, uint kind, IntPtr reserved, [MarshalAs(UnmanagedType.LPWStr)] System.Text.StringBuilder text, uint length);
+        [PreserveSig] int HandleMenuMsg(int msg, IntPtr wParam, IntPtr lParam);
+        [PreserveSig] int HandleMenuMsg2(int msg, IntPtr wParam, IntPtr lParam, out IntPtr result);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct Command
+    {
+        public int Size, Mask;
+        public IntPtr Window, Verb, Parameters, Directory;
+        public int Show, HotKey;
+        public IntPtr Icon, Title, VerbW, ParametersW, DirectoryW, TitleW;
+        public int X, Y;
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    static extern int SHCreateItemFromParsingName(string path, IntPtr context, [MarshalAs(UnmanagedType.LPStruct)] Guid type,
+        [MarshalAs(UnmanagedType.Interface)] out IShellItem item);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern bool SHObjectProperties(IntPtr window, uint kind, string name, string page);
+    [DllImport("user32.dll")] static extern IntPtr CreatePopupMenu();
+    [DllImport("user32.dll")] static extern bool DestroyMenu(IntPtr menu);
+    [DllImport("user32.dll")] static extern int GetMenuItemCount(IntPtr menu);
+    [DllImport("user32.dll")] static extern uint GetMenuItemID(IntPtr menu, int at);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool InsertMenu(IntPtr menu, int at, uint flags, IntPtr id, string text);
+    [DllImport("user32.dll")] static extern int TrackPopupMenuEx(IntPtr menu, uint flags, int x, int y, IntPtr window, IntPtr area);
+    [DllImport("user32.dll")] public static extern bool EndMenu();
+
+    public const string Pin = "cupid-evo pin", Properties = "properties";
+    const int PinId = 1, PropertiesId = 2, First = 10, Last = 0x7FFF;
+    const uint ByPosition = 0x400, Separator = 0x800;
+
+    readonly AppEntry app;
+    readonly IntPtr menu = CreatePopupMenu();
+    readonly IContextMenu shell; // null when Windows has no menu for the app
+    int chosen, x, y;
+
+    public ShellMenu(AppEntry app, bool pinned, bool more)
+    {
+        this.app = app;
+        IShellItem item;
+        object found;
+        if (SHCreateItemFromParsingName(app.Target, IntPtr.Zero, typeof(IShellItem).GUID, out item) == 0
+            && item.BindToHandler(IntPtr.Zero, new Guid("3981e225-f559-11d3-8e3a-00c04f6837d5"), typeof(IContextMenu).GUID, out found) == 0)
+        {
+            shell = (IContextMenu)found;
+            shell.QueryContextMenu(menu, 0, First, Last, more ? 0x100u : 0); // more: the entries Windows shows only with Shift held
+        }
+        // Windows leaves Properties out of the menu of an installed app.
+        if (System.IO.File.Exists(app.File) && !Verbs().Contains(Properties, StringComparer.OrdinalIgnoreCase))
+        {
+            InsertMenu(menu, -1, ByPosition | Separator, IntPtr.Zero, null);
+            InsertMenu(menu, -1, ByPosition, (IntPtr)PropertiesId, "P&roperties");
+        }
+        InsertMenu(menu, 0, ByPosition, (IntPtr)PinId, pinned ? "Unpin from cupid-evo" : "Pin in cupid-evo");
+        if (GetMenuItemCount(menu) > 1) InsertMenu(menu, 1, ByPosition | Separator, IntPtr.Zero, null);
+    }
+
+    // Waits for the user. What was chosen, or null.
+    public string Show(IntPtr window, int x, int y)
+    {
+        const uint returnChoice = 0x100, rightButtonToo = 2;
+        this.x = x; this.y = y;
+        chosen = TrackPopupMenuEx(menu, returnChoice | rightButtonToo, x, y, window, IntPtr.Zero);
+        return chosen == 0 ? null : VerbOf(chosen);
+    }
+
+    string VerbOf(int id)
+    {
+        if (id == PinId) return Pin;
+        if (id == PropertiesId) return Properties;
+        var text = new System.Text.StringBuilder(260);
+        return shell.GetCommandString((IntPtr)(id - First), 4, IntPtr.Zero, text, 260) == 0 ? text.ToString() : ""; // not every entry has a name
+    }
+
+    public List<string> Verbs()
+    {
+        return Enumerable.Range(0, GetMenuItemCount(menu)).Select(i => GetMenuItemID(menu, i))
+            .Where(id => id == PinId || id == PropertiesId || id >= First && id <= Last).Select(id => VerbOf((int)id)).ToList();
+    }
+
+    // Does what was chosen. False when Windows could not.
+    public bool Run(IntPtr window)
+    {
+        if (chosen == PropertiesId) return SHObjectProperties(window, 2, app.File, null);
+        const int unicode = 0x4000, hasPlace = 0x20000000, cancelled = unchecked((int)0x800704C7);
+        var verb = (IntPtr)(chosen - First);
+        var command = new Command { Size = Marshal.SizeOf(typeof(Command)), Mask = unicode | hasPlace, Window = window, Verb = verb, VerbW = verb, Show = 1, X = x, Y = y };
+        int result = shell.InvokeCommand(ref command);
+        return result >= 0 || result == cancelled;
+    }
+
+    // Some entries draw themselves or fill their submenu when it opens.
+    public bool OnMessage(int msg, IntPtr wParam, IntPtr lParam, out IntPtr result)
+    {
+        const int drawItem = 0x2B, measureItem = 0x2C, openingMenu = 0x117, menuLetter = 0x120;
+        result = IntPtr.Zero;
+        var drawn = shell as IContextMenu3;
+        return drawn != null && (msg == openingMenu || msg == menuLetter || (msg == drawItem || msg == measureItem) && wParam == IntPtr.Zero)
+            && drawn.HandleMenuMsg2(msg, wParam, lParam, out result) == 0;
+    }
+
+    public void Close() { DestroyMenu(menu); }
+
+    // Builds a menu without showing it.
+    public static bool SelfTest()
+    {
+        string regedit = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "regedit.exe");
+        var file = new ShellMenu(new AppEntry { Target = regedit, File = regedit }, false, false);
+        var gone = new ShellMenu(new AppEntry { Target = @"shell:AppsFolder\No.Such.App" }, false, false);
+        var verbs = file.Verbs();
+        bool passed = verbs[0] == Pin && verbs.Contains("runas", StringComparer.OrdinalIgnoreCase)
+            && verbs.Count(v => v.Equals(Properties, StringComparison.OrdinalIgnoreCase)) == 1 && gone.Verbs().SequenceEqual(new[] { Pin });
+        file.Close();
+        gone.Close();
+        return passed;
     }
 }
 
@@ -934,6 +1077,7 @@ class Picker : Window
     readonly Image ghost;
     Arrangement order;
     readonly Pins pins;
+    ShellMenu menu; // open now
     bool unsaved, dragging;
     AppEntry grabbed;     // pressed or being dragged
     Point pressedAt;
@@ -1056,7 +1200,10 @@ class Picker : Window
                 var row = RowUnder(e.OriginalSource);
                 if (row == null || dragging) return;
                 row.IsSelected = true;
-                TogglePin();
+                e.Handled = true;
+                var at = Forms.Cursor.Position;
+                // After this click is dealt with: the menu waits for the user.
+                Dispatcher.BeginInvoke(new Action(() => ShowMenu(at.X, at.Y)));
             };
             each.PreviewMouseLeftButtonUp += (s, e) =>
             {
@@ -1107,6 +1254,8 @@ class Picker : Window
             if (open && GetForegroundWindow() == handle) HidePicker(); else ShowPicker();
             handled = true;
         }
+        IntPtr result;
+        if (menu != null && menu.OnMessage(msg, wParam, lParam, out result)) { handled = true; return result; }
         return IntPtr.Zero;
     }
 
@@ -1151,6 +1300,7 @@ class Picker : Window
         if (!open) return;
         StopDrag();
         open = false;
+        if (menu != null) ShellMenu.EndMenu();
         CancelSettings();
         StartMoving();
     }
@@ -1643,9 +1793,38 @@ class Picker : Window
         StartMoving();
     }
 
-    void TogglePin()
+    void ShowMenu(int x, int y)
     {
         var app = list.SelectedItem as AppEntry;
+        if (app == null || !open || dragging || menu != null) return;
+        menu = new ShellMenu(app, pins.Ids.Contains(app.Id), Keyboard.Modifiers == ModifierKeys.Shift);
+        try
+        {
+            string verb = menu.Show(handle, x, y);
+            if (verb == null) return;
+            if (verb == ShellMenu.Pin) { TogglePin(app); return; }
+            if (!menu.Run(handle)) { status.Text = "Windows could not do that for " + app.Label + "."; return; }
+            HidePicker();
+            if (new[] { "open", "runas", "OpenNewWindow" }.Contains(verb, StringComparer.OrdinalIgnoreCase)) history.Add(app.Id, DateTime.UtcNow);
+        }
+        finally
+        {
+            menu.Close();
+            menu = null;
+        }
+    }
+
+    // From the keyboard: at the chosen app.
+    void ShowMenu()
+    {
+        var tile = list.SelectedItem == null ? null : list.ItemContainerGenerator.ContainerFromItem(list.SelectedItem) as FrameworkElement;
+        if (tile == null) return;
+        var at = tile.PointToScreen(new Point(Math.Min(40, tile.ActualWidth / 2), tile.ActualHeight / 2));
+        ShowMenu((int)at.X, (int)at.Y);
+    }
+
+    void TogglePin(AppEntry app)
+    {
         if (app == null) return;
         bool saved = pins.Toggle(app.Id), pinned = pins.Ids.Contains(app.Id);
         if (list == rows) FillGrid();
@@ -1658,7 +1837,7 @@ class Picker : Window
             if (offset > 0) viewer.ScrollToVerticalOffset(Math.Max(0, offset + viewer.ExtentHeight - extent));
         }
         if (!unsaved || !saved) status.Text = !saved ? "Could not save the pins. They count until cupid-evo stops."
-            : app.Label + (pinned ? " is pinned. Right-click it again to unpin it." : " is no longer pinned.");
+            : app.Label + (pinned ? " is pinned." : " is no longer pinned.");
     }
 
     static string KeyOf(AppEntry app) { return (app.Extra ? app.Group : "") + "\t" + app.Name + "\t" + app.Id; }
@@ -1863,7 +2042,7 @@ class Picker : Window
         if (unsaved) { status.Text = "Save the new order?"; return; }
         status.Text = message ?? (list.Items.Count == 0 ? "No app matches" : Counted() + (Counted() == 1 ? " app" : " apps")) +
             (hiddenMatches > 0 ? ", " + hiddenMatches + " hidden. " : ". ") +
-            "cupid-evo is running: " + shownBy + " shows it, right-click pins, Esc hides.";
+            "cupid-evo is running: " + shownBy + " shows it, right-click for more, Esc hides.";
     }
 
     void Select(int index)
@@ -1916,7 +2095,8 @@ class Picker : Window
         else if (e.Key == Key.Escape) HidePicker();
         else if (e.Key == Key.S && Keyboard.Modifiers == ModifierKeys.Control) SaveOrder();
         else if (e.Key == Key.F11) Resize();
-        else if (e.Key == Key.P && Keyboard.Modifiers == ModifierKeys.Control) TogglePin();
+        else if (e.Key == Key.P && Keyboard.Modifiers == ModifierKeys.Control) TogglePin(list.SelectedItem as AppEntry);
+        else if (e.Key == Key.Apps || e.Key == Key.System && e.SystemKey == Key.F10 && Keyboard.Modifiers == ModifierKeys.Shift) ShowMenu();
         else if (e.Key == Key.OemComma && Keyboard.Modifiers == ModifierKeys.Control) ShowSettings();
         else if (e.Key == Key.Enter) OpenSelected();
         else if (e.Key == Key.Down) Step(0, 1);

@@ -526,7 +526,7 @@ class Settings
     }
 }
 
-// Windows' own right-click menu for an app, with pinning on top.
+// Windows' own right-click menu for an app, with one entry added for pinning.
 class ShellMenu
 {
     [ComImport, Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -576,13 +576,37 @@ class ShellMenu
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool InsertMenu(IntPtr menu, int at, uint flags, IntPtr id, string text);
     [DllImport("user32.dll")] static extern int TrackPopupMenuEx(IntPtr menu, uint flags, int x, int y, IntPtr window, IntPtr area);
     [DllImport("user32.dll")] public static extern bool EndMenu();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool GetMenuItemInfo(IntPtr menu, int at, bool byPosition, ref Entry entry);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool SetMenuItemInfo(IntPtr menu, int at, bool byPosition, ref Entry entry);
+    // Not documented, but the only way to get the dark menus Explorer has. Windows before 2018 lacks them, and keeps light menus.
+    [DllImport("uxtheme.dll", EntryPoint = "#135")] static extern int SetPreferredAppMode(int mode);
+    [DllImport("uxtheme.dll", EntryPoint = "#136")] static extern void FlushMenuThemes();
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct Entry
+    {
+        public int Size, Mask, Type, State, Id;
+        public IntPtr Submenu, Checked, Unchecked, Data, Text;
+        public int TextLength;
+        public IntPtr Icon;
+    }
+
+    // Menus are dark when Windows' apps are.
+    public static void FollowTheme()
+    {
+        const int asWindows = 1;
+        try { SetPreferredAppMode(asWindows); FlushMenuThemes(); }
+        catch (EntryPointNotFoundException) { }
+    }
 
     public const string Pin = "cupid-evo pin", Properties = "properties";
     const int PinId = 1, PropertiesId = 2, First = 10, Last = 0x7FFF;
-    const uint ByPosition = 0x400, Separator = 0x800;
+    const uint ByPosition = 0x400;
+    const int Separator = 0x800;
 
     readonly AppEntry app;
     readonly IntPtr menu = CreatePopupMenu();
+    readonly List<IntPtr> bitmaps = new List<IntPtr>();
     readonly IContextMenu shell; // null when Windows has no menu for the app
     int chosen, x, y;
 
@@ -600,11 +624,75 @@ class ShellMenu
         // Windows leaves Properties out of the menu of an installed app.
         if (System.IO.File.Exists(app.File) && !Verbs().Contains(Properties, StringComparer.OrdinalIgnoreCase))
         {
-            InsertMenu(menu, -1, ByPosition | Separator, IntPtr.Zero, null);
+            InsertMenu(menu, -1, ByPosition | (uint)Separator, IntPtr.Zero, null);
             InsertMenu(menu, -1, ByPosition, (IntPtr)PropertiesId, "P&roperties");
         }
-        InsertMenu(menu, 0, ByPosition, (IntPtr)PinId, pinned ? "Unpin from cupid-evo" : "Pin in cupid-evo");
-        if (GetMenuItemCount(menu) > 1) InsertMenu(menu, 1, ByPosition | Separator, IntPtr.Zero, null);
+        InsertMenu(menu, PlaceForPin(), ByPosition, (IntPtr)PinId, pinned ? "Unpin from cupid-evo" : "Pin to cupid-evo");
+        DressUp(pinned);
+    }
+
+    // After Windows' own pin entries; without those, at the end of the part above "Create shortcut".
+    int PlaceForPin()
+    {
+        var names = Enumerable.Range(0, GetMenuItemCount(menu)).Select(i => GetMenuItemID(menu, i)).Select(id => id >= First && id <= Last ? VerbOf((int)id).ToLowerInvariant() : "").ToList();
+        int pin = names.FindLastIndex(n => n == "startpin" || n == "startunpin" || n == "taskbarpin" || n == "taskbarunpin");
+        if (pin >= 0) return pin + 1;
+        int link = names.IndexOf("link");
+        if (link < 0) return names.Count;
+        var before = new Entry { Size = Marshal.SizeOf(typeof(Entry)), Mask = 0x100 }; // Windows numbers its separators too, so only the type tells
+        return link > 0 && GetMenuItemInfo(menu, link - 1, true, ref before) && (before.Type & Separator) != 0 ? link - 1 : link;
+    }
+
+    // Rows as roomy as Explorer's: a row is as high as its icon, so every icon gets the same see-through edge above and below.
+    void DressUp(bool pinned)
+    {
+        const int typeAndIcon = 0x100 | 0x80, iconOnly = 0x80, separator = 0x800, lastBuiltIn = 11; // 1 to 11 and -1 stand for icons Windows draws itself
+        int wide = Forms.SystemInformation.SmallIconSize.Width, tall = wide * 22 / 16;
+        for (int i = 0; i < GetMenuItemCount(menu); i++)
+        {
+            var entry = new Entry { Size = Marshal.SizeOf(typeof(Entry)), Mask = typeAndIcon };
+            if (!GetMenuItemInfo(menu, i, true, ref entry) || (entry.Type & separator) != 0) continue;
+            long icon = entry.Icon.ToInt64();
+            if (icon == -1 || icon > 0 && icon <= lastBuiltIn) continue;
+            using (var picture = new System.Drawing.Bitmap(wide, tall, System.Drawing.Imaging.PixelFormat.Format32bppPArgb))
+            {
+                if (GetMenuItemID(menu, i) == PinId) DrawPin(picture, pinned);
+                else if (icon != 0 && !Copy(entry.Icon, picture)) continue;
+                var padded = picture.GetHbitmap(System.Drawing.Color.FromArgb(0));
+                bitmaps.Add(padded);
+                entry.Mask = iconOnly;
+                entry.Icon = padded;
+                SetMenuItemInfo(menu, i, true, ref entry);
+            }
+        }
+    }
+
+    static void DrawPin(System.Drawing.Bitmap to, bool pinned)
+    {
+        bool light = !0.Equals(Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1));
+        using (var canvas = System.Drawing.Graphics.FromImage(to))
+        using (var font = new System.Drawing.Font("Segoe Fluent Icons", to.Width * 0.9f, System.Drawing.GraphicsUnit.Pixel))
+        using (var middle = new System.Drawing.StringFormat(System.Drawing.StringFormat.GenericTypographic) { Alignment = System.Drawing.StringAlignment.Center, LineAlignment = System.Drawing.StringAlignment.Center })
+        {
+            canvas.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
+            canvas.DrawString(pinned ? "\uE77A" : "\uE718", font, light ? System.Drawing.Brushes.Black : System.Drawing.Brushes.White, new System.Drawing.RectangleF(0, 0, to.Width, to.Height), middle);
+        }
+    }
+
+    // False for an icon of another size or without transparency; Windows then draws it as it is.
+    static bool Copy(IntPtr icon, System.Drawing.Bitmap to)
+    {
+        BitmapSource from;
+        try { from = Icons.ToImage(icon); } catch (Exception e) { if (e is COMException || e is ArgumentException) return false; throw; }
+        if (from.PixelWidth != to.Width || from.PixelHeight > to.Height || from.Format.BitsPerPixel != 32) return false;
+        int stride = from.PixelWidth * 4, above = (to.Height - from.PixelHeight) / 2;
+        var pixels = new byte[stride * from.PixelHeight];
+        from.CopyPixels(pixels, stride, 0);
+        if (!pixels.Where((b, i) => i % 4 == 3).Any(alpha => alpha != 0)) return false;
+        var area = to.LockBits(new System.Drawing.Rectangle(0, above, to.Width, from.PixelHeight), System.Drawing.Imaging.ImageLockMode.WriteOnly, to.PixelFormat);
+        for (int y = 0; y < from.PixelHeight; y++) Marshal.Copy(pixels, y * stride, area.Scan0 + y * area.Stride, stride);
+        to.UnlockBits(area);
+        return true;
     }
 
     // Waits for the user. What was chosen, or null.
@@ -651,7 +739,11 @@ class ShellMenu
             && drawn.HandleMenuMsg2(msg, wParam, lParam, out result) == 0;
     }
 
-    public void Close() { DestroyMenu(menu); }
+    public void Close()
+    {
+        DestroyMenu(menu);
+        foreach (var bitmap in bitmaps) Icons.DeleteObject(bitmap);
+    }
 
     // Builds a menu without showing it.
     public static bool SelfTest()
@@ -660,7 +752,7 @@ class ShellMenu
         var file = new ShellMenu(new AppEntry { Target = regedit, File = regedit }, false, false);
         var gone = new ShellMenu(new AppEntry { Target = @"shell:AppsFolder\No.Such.App" }, false, false);
         var verbs = file.Verbs();
-        bool passed = verbs[0] == Pin && verbs.Contains("runas", StringComparer.OrdinalIgnoreCase)
+        bool passed = verbs.IndexOf(Pin) > 0 && verbs.Count(v => v == Pin) == 1 && verbs.Contains("runas", StringComparer.OrdinalIgnoreCase)
             && verbs.Count(v => v.Equals(Properties, StringComparison.OrdinalIgnoreCase)) == 1 && gone.Verbs().SequenceEqual(new[] { Pin });
         file.Close();
         gone.Close();
@@ -1797,6 +1889,7 @@ class Picker : Window
     {
         var app = list.SelectedItem as AppEntry;
         if (app == null || !open || dragging || menu != null) return;
+        ShellMenu.FollowTheme();
         menu = new ShellMenu(app, pins.Ids.Contains(app.Id), Keyboard.Modifiers == ModifierKeys.Shift);
         try
         {
@@ -2193,6 +2286,7 @@ static class Program
                 return 1;
             }
 
+            ShellMenu.FollowTheme(); // the tray menu too
             using (var tray = new Forms.NotifyIcon())
             {
                 tray.Icon = System.Drawing.SystemIcons.Application;

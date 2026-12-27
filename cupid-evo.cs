@@ -1260,6 +1260,7 @@ class Picker : Window
 
         using (var xaml = Assembly.GetExecutingAssembly().GetManifestResourceStream("picker.xaml"))
             content = (FrameworkElement)XamlReader.Load(xaml);
+        System.Windows.Documents.TextElement.SetFontFamily(content, Font());
         search = (TextBox)content.FindName("Search");
         rows = (ListBox)content.FindName("List");
         list = tiles = (ListBox)content.FindName("Tiles");
@@ -1363,6 +1364,12 @@ class Picker : Window
 
         handle = new WindowInteropHelper(this).EnsureHandle();
         HwndSource.FromHwnd(handle).AddHook(OnMessage);
+    }
+
+    // Inter from the fonts folder beside the program, not installed in Windows; Windows' own font when it is missing.
+    static FontFamily Font()
+    {
+        return new FontFamily(new Uri(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "fonts") + "\\"), "./#Inter, Segoe UI Variable Text, Segoe UI");
     }
 
     public bool TakeShortcut() { return RegisterHotKey(handle, HotkeyId, CtrlAltNoRepeat, KeyP); }
@@ -1480,7 +1487,7 @@ class Picker : Window
         double icon = 46 * settings.Scale, corner = 13 * settings.Scale;
         content.Resources["IconSize"] = icon;
         content.Resources["IconShape"] = new RectangleGeometry(new Rect(0, 0, icon, icon), corner, corner);
-        content.Resources["TileText"] = Math.Max(11, Math.Min(15, 13 * settings.Scale));
+        content.Resources["TileText"] = Math.Max(10.5, Math.Min(14, 12 * settings.Scale));
         if (!Columns.Equals(content.Resources["Columns"]))
         {
             var before = TilePlaces();

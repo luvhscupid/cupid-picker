@@ -1,5 +1,5 @@
 <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-      TextElement.Foreground="{DynamicResource Text}" TextElement.FontFamily="Segoe UI Variable Text, Segoe UI">
+      TextElement.Foreground="{DynamicResource Text}">
   <Grid.Resources>
     <Style TargetType="ListBoxItem">
       <Setter Property="Height" Value="56"/>

@@ -1,8 +1,17 @@
 # cupid-evo
 Press a key, get every app on the PC (Store apps too) as icons grouped by category. Type to get a list of matches, open one.
 
+An app picker for Windows with a see-through glass look, written in C# and WPF. The bottom line of the window calls it "cupid-picker" and shows the version.
+
+## Build it
+You need 64-bit Windows with .NET Framework 4.8, which Windows 11 has. Nothing else has to be installed.
+1. Download or clone this repository.
+2. Double-click `build.cmd`. It uses the C# compiler that comes with Windows, makes `cupid-evo.exe` in the same folder and runs its self-test.
+
+Keep the `fonts` folder next to `cupid-evo.exe`. To build again later, quit cupid-evo first.
+
 ## Use it
-1. Double-click `cupid-evo.exe`. The grid appears and says it is running. If the file isn't there yet, double-click `build.cmd` first; it needs nothing installed.
+1. Double-click `cupid-evo.exe`. The grid appears.
 2. Tap the **Windows key** any time to show the apps; tap it again to close it. **Ctrl+Alt+P** shows it too.
 3. Pick an app with the arrow keys and Enter, or click it. Click a category at the top to jump to it; the mouse wheel moves that row sideways.
 4. The button beside the gear, or F11, makes the picker bigger so more apps fit, and back again. It stays that way until you press it again.
@@ -11,6 +20,25 @@ Press a key, get every app on the PC (Store apps too) as icons grouped by catego
 To quit, right-click the cupid-evo icon in the tray (it may be behind the `^` arrow).
 
 To start it with Windows, tick "Start with Windows" in the tray menu; untick it to stop that. It then starts quietly, without showing the apps. If you move the folder, start cupid-evo there once and tick it again.
+
+## Shortcuts
+| Keys | What they do |
+|---|---|
+| Windows key, or Ctrl+Alt+P | Show or close the picker |
+| Arrow keys, Enter | Choose an app, open it |
+| Esc | Close the picker; first closes the settings or stops a drag |
+| F11 | Bigger, and back |
+| Ctrl+P | Pin or unpin the chosen app |
+| Menu key, or Shift+F10 | Windows' menu for the chosen app |
+| Ctrl+S | Save a changed order |
+| Ctrl+comma | Settings |
+
+## Remove it
+1. In the tray menu, untick "Start with Windows", then quit. The Windows key opens Start again.
+2. Delete the folder with `cupid-evo.exe`.
+3. Delete `%LOCALAPPDATA%\cupid-evo`, which holds your settings, pins, order and launch counts.
+
+cupid-evo installs nothing else. "Start with Windows" is one entry in your own account's startup list.
 
 ## Settings
 Click the gear next to the search box, press Ctrl+comma, or choose "Settings..." in the tray menu. A small panel pops out of the gear, and every change shows at once behind it:
@@ -64,5 +92,16 @@ The grid is drawn once out of sight after starting, so the first press is as qui
 The glass is a still picture of the screen behind the list, taken as it opens and dropped when it closes. It never leaves the PC.
 It follows Windows' light or dark app mode, and turns plain when transparency is off or a contrast theme is on. The motion stops when Windows' animation effects are off.
 
-## Not there yet
-Searching files, and a Recent row.
+## Known limits
+- Searching files, and a Recent row, are not there yet.
+- The search box takes no Chinese, Japanese or Korean input.
+- The part of a right-click menu that reaches past the picker is see-through but not blurred.
+- In the first seconds after starting, opening is slower and some icons may still be missing.
+- Some lists of names, such as the categories, are in English.
+
+## Not tested
+It is made and used on one Windows 11 PC, with one graphics card, at 100% scaling and in dark mode. Not tested: Windows 10, other scaling, light mode, contrast themes, opening on a second screen, and Windows on ARM.
+There is no installer and no ready-made download.
+
+## License
+[MIT](LICENSE). The Inter font in `fonts` has its own license, the [SIL Open Font License](fonts/Inter-LICENSE.txt).

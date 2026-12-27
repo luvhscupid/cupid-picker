@@ -1,1 +1,10 @@
-cupid-evo.exe
+# Built by build.cmd
+*.exe
+*.pdb
+
+# Personal files; cupid-evo keeps them in %LOCALAPPDATA%\cupid-evo, or in the folder given with --data
+launches.txt
+settings.txt
+order.txt
+pins.txt
+*.bad

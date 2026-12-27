@@ -59,6 +59,8 @@ What you type is never passed to Everything; cupid-evo asks it for all shortcuts
 ## The look
 The text is in [Inter](https://github.com/rsms/inter) 4.1, a free font (SIL Open Font License, in `fonts/Inter-LICENSE.txt`). It is read from the `fonts` folder next to `cupid-evo.exe` and not installed in Windows; without that folder the picker uses Segoe UI Variable. The right-click menu is Windows' own and keeps its font.
 Where more apps follow above or below, the outermost ones blur and fade out instead of being cut off.
+The grid is drawn once out of sight after starting, so the first press is as quick as the later ones. Icons load in the background, the apps you open most first. The bottom line shows the measured time from the key (for the Windows key: letting it go) until the grid is on screen; the opening animation finishes after that.
+
 The glass is a still picture of the screen behind the list, taken as it opens and dropped when it closes. It never leaves the PC.
 It follows Windows' light or dark app mode, and turns plain when transparency is off or a contrast theme is on. The motion stops when Windows' animation effects are off.
 

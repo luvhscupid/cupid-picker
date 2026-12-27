@@ -384,7 +384,7 @@ static class Apps
             bool changed = find("c").StartsWith("Calculator|Google Chrome|");
             for (int i = 0; i < 9; i++) history.Add("Uninstalled", now);
             history = new History(file); // as after a restart
-            bool kept = find("c") == "Calculator|Google Chrome|Calendar|Synchro" && !File.Exists(file + ".bad");
+            bool kept = find("c") == "Calculator|Google Chrome|Calendar|Synchro" && history.Favorites(now).Last() == "Uninstalled" && !File.Exists(file + ".bad");
             File.AppendAllText(file, "damaged\n");
             history = new History(file);
             return once && two && three && changed && kept && find("c").StartsWith("Calculator|Google Chrome|") && File.Exists(file + ".bad");
@@ -925,6 +925,9 @@ class History
         return uses.TryGetValue(id, out use) ? use.Score * Math.Pow(0.5, Math.Max(0, (now - use.Last).TotalDays) / HalfLifeDays) : 0;
     }
 
+    // From the least to the most used.
+    public List<string> Favorites(DateTime now) { return uses.Keys.OrderBy(id => Score(id, now)).ToList(); }
+
     public void Add(string id, DateTime now)
     {
         uses[id] = new Use { Score = Score(id, now) + 1, Last = now };
@@ -1064,6 +1067,7 @@ class WindowsKey
     [DllImport("user32.dll")] static extern bool IsHungAppWindow(IntPtr window);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandle(string name);
 
+    public static long Pressed; // when the picker's key was last pressed; a Stopwatch time, 0 when used
     public volatile bool Enabled = true;
     readonly IntPtr window;
     readonly HookProc proc;
@@ -1106,9 +1110,12 @@ class WindowsKey
         const uint released = 0x80;
         if (code >= 0 && info.Extra != mine)
         {
+            bool down = (info.Flags & released) == 0;
+            if (down && info.Key == Picker.KeyP) Interlocked.Exchange(ref Pressed, Stopwatch.GetTimestamp());
             bool modifier = IsDown(0x10) || IsDown(0x11) || IsDown(0x12); // Shift, Ctrl, Alt
-            if (taps.Key(info.Key, (info.Flags & released) == 0, info.Time, modifier) && Enabled && !IsHungAppWindow(window))
+            if (taps.Key(info.Key, down, info.Time, modifier) && Enabled && !IsHungAppWindow(window))
             {
+                Interlocked.Exchange(ref Pressed, Stopwatch.GetTimestamp());
                 ushort key = (ushort)info.Key;
                 dispatcher.BeginInvoke(new Action(() => FinishTap(key))); // after this call returns, or the order is lost
                 return (IntPtr)1;
@@ -1180,7 +1187,8 @@ class Picker : Window
 {
     const string Shortcut = "Ctrl+Alt+P";
     const int HotkeyId = 1, WindowsKeyId = 2, WmHotkey = 0x0312;
-    const uint CtrlAltNoRepeat = 0x4003, WinNoRepeat = 0x4008, KeyP = 0x50;
+    const uint CtrlAltNoRepeat = 0x4003, WinNoRepeat = 0x4008;
+    public const uint KeyP = 0x50;
 
     [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr window, int id, uint modifiers, uint key);
     [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr window, int id);
@@ -1230,7 +1238,7 @@ class Picker : Window
     readonly RectangleGeometry shape = new RectangleGeometry();
     readonly GlassEffect effect;
     readonly IntPtr handle;
-    readonly Dictionary<string, ImageSource> icons = new Dictionary<string, ImageSource>(); // used by the loading thread only
+    readonly Dictionary<string, ImageSource> icons = new Dictionary<string, ImageSource>(); // locked: the loading threads share it
 
     ListBox list; // the one on screen: tiles until something is typed, then rows
     List<AppEntry> apps = new List<AppEntry>();
@@ -1238,6 +1246,9 @@ class Picker : Window
     int hiddenMatches, pinned = -1; // pinned: the chip clicked last, until the user scrolls or moves on
     string message = "Loading apps... ", shownBy = Shortcut;
     bool loading, open, typed, moving, stale;
+    long started;       // when this opening was asked for, a Stopwatch time
+    int framesToTime;   // 0: timed
+    double took;        // seconds until the grid was on screen; 0: not known yet
     bool? lightLook; // the colours in use; null: none yet, or high contrast
     double panelWidth = PanelWidth, fullHeight = FullHeight, height = FullHeight;
     TimeSpan lastFrame;
@@ -1389,7 +1400,9 @@ class Picker : Window
         if (msg == WmHotkey)
         {
             // Not IsActive: it can be true while another program's window is in front, and the press would hide the list.
-            if (open && GetForegroundWindow() == handle) HidePicker(); else ShowPicker();
+            long pressed = Interlocked.Exchange(ref WindowsKey.Pressed, 0), now = Stopwatch.GetTimestamp();
+            if (open && GetForegroundWindow() == handle) HidePicker();
+            else ShowPicker(now - pressed < 5 * Stopwatch.Frequency ? pressed : now); // older: the key watcher missed this press
             handled = true;
         }
         const int menuWaits = 0x121; // sent each time an open menu has nothing more to do
@@ -1399,8 +1412,13 @@ class Picker : Window
         return IntPtr.Zero;
     }
 
-    public void ShowPicker()
+    public void ShowPicker() { ShowPicker(Stopwatch.GetTimestamp()); }
+
+    void ShowPicker(long since)
     {
+        started = since;
+        took = 0;
+        framesToTime = 2;
         if (open && GetForegroundWindow() != handle)
         {
             // Open but left behind other windows: start over, so the glass gets a new picture.
@@ -1717,6 +1735,12 @@ class Picker : Window
         if (now == lastFrame) return;
         double seconds = lastFrame == TimeSpan.Zero ? 0 : Math.Min(0.05, (now - lastFrame).TotalSeconds);
         lastFrame = now;
+        // The second frame comes once the first, with the grid in it, has been handed to the screen.
+        if (open && apps.Count > 0 && framesToTime > 0 && --framesToTime == 0)
+        {
+            took = (double)(Stopwatch.GetTimestamp() - started) / Stopwatch.Frequency;
+            ShowStatus();
+        }
         double real = seconds;
         seconds *= settings.Speed;
 
@@ -2119,10 +2143,10 @@ class Picker : Window
     {
         if (!SystemParameters.ClientAreaAnimation) return;
         tiles.UpdateLayout();
-        for (int i = 0; i < Math.Min(9 * Columns, tiles.Items.Count); i++) // more than fit on the first screen
+        for (int i = 0; i < tiles.Items.Count; i++)
         {
             var tile = (FrameworkElement)tiles.ItemContainerGenerator.ContainerFromItem(tiles.Items[i]);
-            if (tile == null) return;
+            if (tile == null || LaidOutAt(tile) > tiles.ActualHeight) return; // the rest is out of view
             var start = TimeSpan.FromMilliseconds(4 * Math.Min(i, 24) / settings.Speed);
             var end = start + TimeSpan.FromMilliseconds(240 / settings.Speed);
             double bounce = 0.4 * (1 - settings.Damping) / 0.51; // as designed at the standard smoothness
@@ -2134,6 +2158,14 @@ class Picker : Window
             size.BeginAnimation(ScaleTransform.ScaleXProperty, Rise(0.9, 1, start, end, new BackEase { Amplitude = bounce }));
             size.BeginAnimation(ScaleTransform.ScaleYProperty, Rise(0.9, 1, start, end, new BackEase { Amplitude = bounce }));
         }
+    }
+
+    // How far down the grid a tile is. TranslatePoint takes 1 ms per tile here, because of the blurred edges.
+    double LaidOutAt(Visual tile)
+    {
+        double y = 0;
+        for (var at = tile; at != tiles; at = (Visual)VisualTreeHelper.GetParent(at)) y += VisualTreeHelper.GetOffset(at).Y;
+        return y;
     }
 
     static AnimationTimeline Rise(double from, double to, TimeSpan start, TimeSpan end, EasingFunctionBase ease)
@@ -2151,6 +2183,7 @@ class Picker : Window
         if (loading) return;
         loading = true;
         stale = false;
+        var favorites = history.Favorites(DateTime.UtcNow);
         var thread = new Thread(() =>
         {
             List<AppEntry> fresh = null;
@@ -2160,20 +2193,29 @@ class Picker : Window
                 foreach (var app in fresh)
                     if (icons.ContainsKey(app.Id)) app.SetIcon(icons[app.Id]);
             Dispatcher.BeginInvoke(new Action(() => UseApps(fresh, error)));
-            int known = icons.Count;
-            if (fresh != null)
-                foreach (var app in fresh)
-                    if (!icons.ContainsKey(app.Id))
-                    {
-                        var icon = icons[app.Id] = Icons.Load(app.Target);
-                        var ready = app;
-                        Dispatcher.BeginInvoke(new Action(() => ready.SetIcon(icon)));
-                    }
-            Dispatcher.BeginInvoke(new Action(() => { loading = false; if (icons.Count > known) WarmUp(); }));
+            var missing = new Queue<AppEntry>((fresh ?? new List<AppEntry>()).Where(a => !icons.ContainsKey(a.Id))
+                .OrderByDescending(a => favorites.IndexOf(a.Id)).ThenBy(a => a.Hidden || a.Shortcut)); // the most used first, then the rest of the grid
+            bool any = missing.Count > 0;
+            var helpers = Enumerable.Range(0, any ? 4 : 0).Select(n => new Thread(() => LoadIcons(missing)) { IsBackground = true }).ToList();
+            foreach (var helper in helpers) { helper.SetApartmentState(ApartmentState.STA); helper.Start(); }
+            foreach (var helper in helpers) helper.Join();
+            Dispatcher.BeginInvoke(new Action(() => { loading = false; if (any) WarmUp(); }));
         });
         thread.SetApartmentState(ApartmentState.STA);
         thread.IsBackground = true;
         thread.Start();
+    }
+
+    void LoadIcons(Queue<AppEntry> missing)
+    {
+        while (true)
+        {
+            AppEntry app;
+            lock (missing) { if (missing.Count == 0) return; app = missing.Dequeue(); }
+            var icon = Icons.Load(app.Target);
+            lock (icons) icons[app.Id] = icon;
+            Dispatcher.BeginInvoke(new Action(() => app.SetIcon(icon)));
+        }
     }
 
     void UseApps(List<AppEntry> fresh, string error)
@@ -2232,6 +2274,12 @@ class Picker : Window
     {
         ask.Visibility = unsaved ? Visibility.Visible : Visibility.Hidden;
         if (unsaved) { status.Text = "Save the new order?"; return; }
+        if (message == null && list == tiles)
+        {
+            status.Text = "Loaded " + Counted() + (Counted() == 1 ? " app" : " apps") +
+                (took == 0 ? "" : " in " + took.ToString("0.00000", CultureInfo.InvariantCulture) + "s, cupid-picker tap ESC to close.");
+            return;
+        }
         status.Text = message ?? (list.Items.Count == 0 ? "No app matches" : Counted() + (Counted() == 1 ? " app" : " apps")) +
             (hiddenMatches > 0 ? ", " + hiddenMatches + " hidden. " : ". ") +
             "cupid-evo is running: " + shownBy + " shows it, right-click for more, Esc hides.";

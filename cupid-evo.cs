@@ -11,6 +11,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Interop;
@@ -157,7 +158,7 @@ static class Apps
             found.Add(new AppEntry
             {
                 Name = name, Id = id, Target = "shell:AppsFolder\\" + id,
-                Category = Categories.Of(name, file), Hidden = Categories.IsClutter(name, file)
+                Category = Categories.Of(name, file, id), Hidden = Categories.IsClutter(name, file)
             });
         }
 
@@ -322,7 +323,79 @@ static class Apps
             && find("code vis") == "Visual Studio Code"
             && find("vsc") == "Visual Studio Code"
             && find("zzz") == ""
-            && ShortcutsOnlyWhenTyping() && Favorites() && Categories.SelfTest() && GridSteps() && LoneTaps() && SpringSettles();
+            && ShortcutsOnlyWhenTyping() && Favorites() && Settings.SelfTest() && Categories.SelfTest() && GridSteps() && LoneTaps() && SpringSettles();
+    }
+}
+
+// The small text files cupid-evo keeps. Without them it still works, so trouble with a file never stops it.
+static class Store
+{
+    public static string[] Read(string file)
+    {
+        try { return file != null && File.Exists(file) ? File.ReadAllLines(file) : new string[0]; }
+        catch (Exception e) { if (!IsFileTrouble(e)) throw; return new string[0]; }
+    }
+
+    public static bool Write(string file, IEnumerable<string> lines)
+    {
+        try
+        {
+            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(file));
+            // Written beside it first, so a crash can't leave half a file.
+            File.WriteAllLines(file + ".new", lines);
+            if (File.Exists(file)) File.Replace(file + ".new", file, null); else File.Move(file + ".new", file);
+            return true;
+        }
+        catch (Exception e) { if (!IsFileTrouble(e)) throw; return false; }
+    }
+
+    public static void KeepDamaged(string file)
+    {
+        try { File.Copy(file, file + ".bad", true); }
+        catch (Exception e) { if (!IsFileTrouble(e)) throw; }
+    }
+
+    static bool IsFileTrouble(Exception e) { return e is IOException || e is UnauthorizedAccessException; }
+}
+
+class Settings
+{
+    public const string DefaultFont = "Segoe UI Variable Text, Segoe UI";
+    public static readonly string[] Sizes = { "Small", "Medium", "Big" };
+
+    readonly string file;
+    public string Size = "Medium", Font = ""; // no font: the default one
+
+    public Settings(string file)
+    {
+        this.file = file;
+        foreach (var line in Store.Read(file))
+        {
+            if (line.StartsWith("size=") && Sizes.Contains(line.Substring(5))) Size = line.Substring(5);
+            if (line.StartsWith("font=")) Font = line.Substring(5);
+        }
+    }
+
+    public double Scale { get { return Size == "Small" ? 0.85 : Size == "Big" ? 1.25 : 1; } }
+    // A font that has been removed falls back to the default.
+    public FontFamily Family { get { return new FontFamily(Font == "" ? DefaultFont : Font + ", " + DefaultFont); } }
+    public bool Save() { return Store.Write(file, new[] { "size=" + Size, "font=" + Font }); }
+
+    public static bool SelfTest()
+    {
+        string file = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "cupid-evo-test-" + Guid.NewGuid().ToString("N") + ".txt");
+        try
+        {
+            var fresh = new Settings(file);
+            bool standard = fresh.Scale == 1 && fresh.Font == "";
+            fresh.Size = "Big";
+            fresh.Font = "Arial";
+            bool saved = fresh.Save();
+            var again = new Settings(file);
+            File.WriteAllText(file, "size=Huge\nnonsense");
+            return standard && saved && again.Scale == 1.25 && again.Font == "Arial" && new Settings(file).Scale == 1;
+        }
+        finally { File.Delete(file); }
     }
 }
 
@@ -342,23 +415,18 @@ class History
     public History(string file)
     {
         this.file = file;
-        if (file == null || !File.Exists(file)) return;
         bool damaged = false;
-        try
+        foreach (var line in Store.Read(file))
         {
-            foreach (var line in File.ReadAllLines(file))
-            {
-                var parts = line.Split(new[] { '\t' }, 3); // score, time of the last launch, app
-                double score;
-                DateTime last;
-                if (parts.Length == 3 && double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out score)
-                    && DateTime.TryParse(parts[1], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out last))
-                    uses[parts[2]] = new Use { Score = score, Last = last };
-                else damaged = true;
-            }
-            if (damaged) File.Copy(file, file + ".bad", true);
+            var parts = line.Split(new[] { '\t' }, 3); // score, time of the last launch, app
+            double score;
+            DateTime last;
+            if (parts.Length == 3 && double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out score)
+                && DateTime.TryParse(parts[1], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out last))
+                uses[parts[2]] = new Use { Score = score, Last = last };
+            else damaged = true;
         }
-        catch (Exception e) { if (!IsFileTrouble(e)) throw; } // the picker works without it
+        if (damaged) Store.KeepDamaged(file);
     }
 
     public double Score(string id, DateTime now)
@@ -373,18 +441,9 @@ class History
         // Forgets apps not opened for months, uninstalled ones too.
         foreach (var old in uses.Keys.Where(k => Score(k, now) < 0.001).ToList()) uses.Remove(old);
         if (file == null) return;
-        try
-        {
-            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(file));
-            // Written beside it first, so a crash can't leave half a file.
-            File.WriteAllLines(file + ".new", uses.Select(u => string.Join("\t",
-                u.Value.Score.ToString("R", CultureInfo.InvariantCulture), u.Value.Last.ToString("o", CultureInfo.InvariantCulture), u.Key)));
-            if (File.Exists(file)) File.Replace(file + ".new", file, null); else File.Move(file + ".new", file);
-        }
-        catch (Exception e) { if (!IsFileTrouble(e)) throw; } // counts until cupid-evo stops
+        Store.Write(file, uses.Select(u => string.Join("\t",
+            u.Value.Score.ToString("R", CultureInfo.InvariantCulture), u.Value.Last.ToString("o", CultureInfo.InvariantCulture), u.Key)));
     }
-
-    static bool IsFileTrouble(Exception e) { return e is IOException || e is UnauthorizedAccessException; }
 }
 
 // The groups, rules and clutter of the original design. categories.txt holds one group per line, in the order shown.
@@ -410,13 +469,18 @@ static class Categories
     public static int Order(string category) { return names.IndexOf(category); }
 
     // The longest rule wins, so "Windows Performance" can differ from "Windows".
-    public static string Of(string name, string file)
+    public static string Of(string name, string file, string id)
     {
         const StringComparison any = StringComparison.OrdinalIgnoreCase;
         var rule = rules.Where(r => name.Equals(r.Key, any) || name.StartsWith(r.Key + " ", any)).OrderByDescending(r => r.Key.Length).FirstOrDefault();
         if (rule.Value != null) return rule.Value;
         if (file.StartsWith("steam://", any) || new[] { @"\Steam\", @"\steamapps\", @"\Epic Games\" }.Any(f => file.IndexOf(f, any) >= 0)) return "Games";
-        return file.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.Windows) + "\\", any) ? "Windows tools" : Other;
+        // Store apps carry their publisher's code; other programs name their maker, except .msc tools and the like.
+        if (id.IndexOf("_8wekyb3d8bbwe!", any) >= 0) return "Microsoft";
+        string maker = File.Exists(file) ? FileVersionInfo.GetVersionInfo(file).CompanyName : null;
+        bool known = !string.IsNullOrWhiteSpace(maker), microsoft = known && maker.IndexOf("Microsoft", any) >= 0;
+        if (file.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.Windows) + "\\", any)) return !known || microsoft ? "Windows tools" : Other;
+        return microsoft ? "Microsoft" : Other;
     }
 
     public static bool IsClutter(string name, string file)
@@ -430,11 +494,13 @@ static class Categories
     public static bool SelfTest()
     {
         string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-        return Of("Google Chrome", "") == "Internet" && Of("WhatsApp", "") == "Chat" && Of("Excel", "") == "Work" && Of("Paint", "") == "Creative"
-            && Of("Visual Studio 2022", "") == "Developer" && Of("VLC media player", "") == "Music and video" && Of("Calculator", "") == "Windows tools"
-            && Of("Some Game", "steam://rungameid/1") == "Games" && Of("Some Game", @"D:\Lib\steamapps\common\a.exe") == "Games"
-            && Of("Character Map", windows + @"\system32\charmap.exe") == "Windows tools" && Of("Windows Performance Analyzer", "") == "Developer"
-            && Of("Wordless", "") == Other && Order(Other) == names.Count - 1
+        Func<string, string, string> of = (name, file) => Of(name, file, "");
+        return of("Google Chrome", "") == "Internet" && of("WhatsApp", "") == "Chat" && of("Notion", "") == "Work" && of("Figma", "") == "Creative"
+            && of("Git Bash", "") == "Developer" && of("VLC media player", "") == "Music and video" && of("Calculator", "") == "Windows tools"
+            && new[] { "Microsoft Edge", "Excel", "Paint", "Visual Studio 2022", "XBOX", "Windows Performance Analyzer" }.All(n => of(n, "") == "Microsoft")
+            && Of("New", "", "Microsoft.New_8wekyb3d8bbwe!App") == "Microsoft" && of("Some Tool", windows + @"\system32\charmap.exe") == "Windows tools"
+            && of("Some Game", "steam://rungameid/1") == "Games" && of("Some Game", @"D:\Lib\steamapps\common\a.exe") == "Games"
+            && of("Wordless", "") == Other && Order(Other) == names.Count - 1
             && IsClutter("Uninstall Node.js", "") && IsClutter("Remove it", "") && IsClutter("Manual", @"C:\a\b.PDF") && IsClutter("Site", "https://a.b/")
             && !IsClutter("Revo Uninstaller", @"C:\a.exe") && !IsClutter("Help Scout", "") && !IsClutter("Some Game", "steam://rungameid/1");
     }
@@ -636,11 +702,14 @@ class Picker : Window
 
     readonly TextBox search;
     readonly History history;
+    readonly Settings settings;
+    SettingsWindow settingsWindow;
     readonly ListBox rows, tiles, chips;
     readonly Droplet[] droplets;
     readonly TextBlock status, hint;
     readonly FrameworkElement content, home;
     readonly Rectangle glass = new Rectangle();
+    readonly ScaleTransform zoom = new ScaleTransform(); // the chosen size; everything inside keeps its own units
     readonly RectangleGeometry shape = new RectangleGeometry();
     readonly GlassEffect effect;
     readonly IntPtr handle;
@@ -657,12 +726,11 @@ class Picker : Window
     Point lastMouse;
     Spring left, top, right, bottom, glide;
 
-    public Picker(History history)
+    public Picker(History history, Settings settings)
     {
         this.history = history;
+        this.settings = settings;
         Title = "cupid-evo";
-        Width = PanelWidth + 2 * MarginSide;
-        Height = FullHeight + MarginTop + MarginBottom;
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
         AllowsTransparency = true;
@@ -684,12 +752,12 @@ class Picker : Window
         Canvas.SetLeft(content, MarginSide);
         Canvas.SetTop(content, MarginTop);
 
-        glass.Width = Width;
-        glass.Height = Height;
-        if (RenderCapability.IsPixelShaderVersionSupported(3, 0)) effect = new GlassEffect(new Size(Width, Height));
+        glass.Width = PanelWidth + 2 * MarginSide;
+        glass.Height = FullHeight + MarginTop + MarginBottom;
+        if (RenderCapability.IsPixelShaderVersionSupported(3, 0)) effect = new GlassEffect(new Size(glass.Width, glass.Height));
         var clipped = new Canvas { Clip = shape };
         clipped.Children.Add(content);
-        var root = new Grid();
+        var root = new Grid { LayoutTransform = zoom };
         root.Children.Add(glass);
         root.Children.Add(clipped);
         Content = root;
@@ -697,6 +765,7 @@ class Picker : Window
         // Windows' word suggestions would cover the box and swallow the first Esc.
         // shortcut: this also turns off Chinese, Japanese and Korean typing here, revisit if app names need it.
         InputMethod.SetIsInputMethodEnabled(search, false);
+        ((Button)content.FindName("Gear")).Click += delegate { ShowSettings(); };
         search.TextChanged += delegate { typed = true; Refilter(null); };
         foreach (var each in new[] { rows, tiles })
         {
@@ -798,17 +867,18 @@ class Picker : Window
     {
         var toUnits = HwndSource.FromHwnd(handle).CompositionTarget.TransformFromDevice;
         var area = Forms.Screen.FromPoint(Forms.Cursor.Position).WorkingArea;
+        // Never larger than the screen minus 24.
+        double scale = Math.Min(settings.Scale, Math.Min((area.Width * toUnits.M11 - 24) / PanelWidth, (area.Height * toUnits.M22 - 24) / FullHeight));
+        zoom.ScaleX = zoom.ScaleY = scale;
+        Width = glass.Width * scale;
+        Height = glass.Height * scale;
         Left = (area.Left + area.Width / 2.0) * toUnits.M11 - Width / 2;
-        Top = (area.Top + area.Height / 2.0) * toUnits.M22 - FullHeight / 2 - MarginTop;
+        Top = (area.Top + area.Height / 2.0) * toUnits.M22 - (FullHeight / 2 + MarginTop) * scale;
+        System.Windows.Documents.TextElement.SetFontFamily(content, settings.Family);
 
         bool contrast = SystemParameters.HighContrast;
         bool light = WindowsSetting("AppsUseLightTheme");
-        Color tint = light ? Color.FromRgb(247, 251, 255) : Color.FromRgb(13, 23, 33);
-        content.Resources["Text"] = contrast ? SystemColors.WindowTextBrush
-            : new SolidColorBrush(light ? Color.FromRgb(13, 29, 38) : Colors.White);
-        content.Resources["Drop"] = new SolidColorBrush(Color.FromArgb((byte)(light ? 120 : 30), 255, 255, 255));
-        content.Resources["DropRim"] = contrast ? SystemColors.HighlightBrush
-            : new SolidColorBrush(light ? Color.FromArgb(60, 13, 29, 38) : Color.FromArgb(70, 255, 255, 255));
+        Color tint = UseColors(content.Resources);
 
         if (effect == null || contrast || !WindowsSetting("EnableTransparency"))
         {
@@ -824,7 +894,32 @@ class Picker : Window
         glass.Effect = effect;
     }
 
-    static bool WindowsSetting(string name)
+    // Sets the colours of Windows' light, dark or contrast mode, and returns the one behind the text.
+    public static Color UseColors(ResourceDictionary resources)
+    {
+        bool contrast = SystemParameters.HighContrast;
+        bool light = WindowsSetting("AppsUseLightTheme");
+        resources["Text"] = contrast ? SystemColors.WindowTextBrush
+            : new SolidColorBrush(light ? Color.FromRgb(13, 29, 38) : Colors.White);
+        resources["Drop"] = new SolidColorBrush(Color.FromArgb((byte)(light ? 120 : 30), 255, 255, 255));
+        resources["DropRim"] = contrast ? SystemColors.HighlightBrush
+            : new SolidColorBrush(light ? Color.FromArgb(60, 13, 29, 38) : Color.FromArgb(70, 255, 255, 255));
+        return contrast ? SystemColors.WindowColor : light ? Color.FromRgb(247, 251, 255) : Color.FromRgb(13, 23, 33);
+    }
+
+    public void ShowSettings()
+    {
+        HidePicker();
+        if (settingsWindow == null)
+        {
+            settingsWindow = new SettingsWindow(settings, (Style)content.Resources[typeof(ScrollBar)]);
+            settingsWindow.Closed += delegate { settingsWindow = null; };
+            settingsWindow.Show();
+        }
+        settingsWindow.Activate();
+    }
+
+    public static bool WindowsSetting(string name)
     {
         return !0.Equals(Microsoft.Win32.Registry.GetValue(
             @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", name, 1));
@@ -1111,6 +1206,7 @@ class Picker : Window
     void OnKey(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Escape) HidePicker();
+        else if (e.Key == Key.OemComma && Keyboard.Modifiers == ModifierKeys.Control) ShowSettings();
         else if (e.Key == Key.Enter) OpenSelected();
         else if (e.Key == Key.Down) Step(0, 1);
         else if (e.Key == Key.Up) Step(0, -1);
@@ -1134,6 +1230,73 @@ class Picker : Window
         {
             status.Text = "Could not open " + app.Label + ": " + e.Message;
         }
+    }
+}
+
+class SettingsWindow : Window
+{
+    const string Default = "Default";
+
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
+
+    public SettingsWindow(Settings settings, Style scrollBar)
+    {
+        Title = "cupid-evo settings";
+        Width = 440;
+        SizeToContent = SizeToContent.Height;
+        ResizeMode = ResizeMode.CanMinimize;
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+
+        StackPanel content;
+        using (var xaml = Assembly.GetExecutingAssembly().GetManifestResourceStream("settings.xaml"))
+            content = (StackPanel)XamlReader.Load(xaml);
+        Background = new SolidColorBrush(Picker.UseColors(content.Resources));
+        content.Resources[typeof(ScrollBar)] = scrollBar;
+        FontFamily = settings.Family;
+        Content = content;
+
+        var sizes = (Panel)content.FindName("Sizes");
+        foreach (var size in Settings.Sizes)
+        {
+            string chosen = size;
+            var choice = new RadioButton { Content = size, IsChecked = size == settings.Size };
+            choice.Checked += delegate { settings.Size = chosen; Save(settings); };
+            sizes.Children.Add(choice);
+        }
+
+        var fonts = (ListBox)content.FindName("Fonts");
+        fonts.ItemsSource = new[] { Default }.Concat(Fonts.SystemFontFamilies.Where(HasLetters).Select(f => f.Source)
+            .OrderBy(f => f, StringComparer.CurrentCultureIgnoreCase)).ToList();
+        fonts.SelectedItem = settings.Font == "" ? Default : settings.Font;
+        Loaded += delegate { if (fonts.SelectedItem != null) fonts.ScrollIntoView(fonts.SelectedItem); };
+        fonts.SelectionChanged += delegate
+        {
+            var font = fonts.SelectedItem as string;
+            if (font == null) return;
+            settings.Font = font == Default ? "" : font;
+            FontFamily = settings.Family;
+            Save(settings);
+        };
+        PreviewKeyDown += (s, e) => { if (e.Key == Key.Escape) Close(); };
+        SourceInitialized += delegate
+        {
+            const int darkTitleBar = 20;
+            int dark = Picker.WindowsSetting("AppsUseLightTheme") ? 0 : 1;
+            DwmSetWindowAttribute(new WindowInteropHelper(this).Handle, darkTitleBar, ref dark, 4);
+        };
+    }
+
+    // Leaves out symbol fonts, which would make every name unreadable.
+    static bool HasLetters(FontFamily family)
+    {
+        GlyphTypeface glyphs;
+        return new Typeface(family, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal).TryGetGlyphTypeface(out glyphs)
+            && !glyphs.Symbol && "Aaz".All(c => glyphs.CharacterToGlyphMap.ContainsKey(c));
+    }
+
+    static void Save(Settings settings)
+    {
+        if (!settings.Save()) MessageBox.Show("Could not save the settings. They count until cupid-evo stops.", "cupid-evo");
     }
 }
 
@@ -1194,10 +1357,11 @@ static class Program
             }
 
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-            // --history <file> uses another history, for testing.
-            int other = Array.IndexOf(args, "--history") + 1;
-            var picker = new Picker(new History(other > 0 && other < args.Length ? args[other] : System.IO.Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "cupid-evo", "launches.txt")));
+            // --data <folder> keeps the launches and settings elsewhere, for testing.
+            int other = Array.IndexOf(args, "--data") + 1;
+            string data = other > 0 && other < args.Length ? args[other] : System.IO.Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "cupid-evo");
+            var picker = new Picker(new History(System.IO.Path.Combine(data, "launches.txt")), new Settings(System.IO.Path.Combine(data, "settings.txt")));
             if (!picker.TakeShortcut())
             {
                 MessageBox.Show("Ctrl+Alt+P is already used by another program, so cupid-evo can't start.", "cupid-evo");
@@ -1222,6 +1386,7 @@ static class Program
                 tray.ContextMenu = new Forms.ContextMenu(new[]
                 {
                     new Forms.MenuItem("Show apps", delegate { picker.ShowPicker(); }),
+                    new Forms.MenuItem("Settings...", delegate { picker.ShowSettings(); }),
                     useKey,
                     showHidden,
                     startUp,

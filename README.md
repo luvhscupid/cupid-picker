@@ -11,9 +11,13 @@ To quit, right-click the cupid-evo icon in the tray (it may be behind the `^` ar
 
 To start it with Windows, tick "Start with Windows" in the tray menu; untick it to stop that. It then starts quietly, without showing the apps. If you move the folder, start cupid-evo there once and tick it again.
 
+## Settings
+Click the gear next to the search box, press Ctrl+comma, or choose "Settings..." in the tray menu. Pick a size (small, medium or big; the whole picker scales, never past the edge of the screen) and a font. Symbol fonts are left out.
+The choice is kept in `%LOCALAPPDATA%\cupid-evo\settings.txt`.
+
 ## Categories
 `categories.txt` holds one category per line, in the order shown, each with the starts of the app names that belong there. The longest match wins. Run `build.cmd` after changing it (quit cupid-evo first).
-Without a match, Steam and Epic games go to Games, programs in the Windows folder to Windows tools, and the rest to Other.
+Without a match, Steam and Epic games go to Games, programs in the Windows folder to Windows tools, other programs made by Microsoft to Microsoft, and the rest to Other.
 
 Uninstallers, manuals and web links are left out of the grid and the matches; the line at the bottom says how many matches are hidden. "Show hidden entries" in the tray menu brings them back until cupid-evo restarts.
 

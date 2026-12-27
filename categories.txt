@@ -1,8 +1,9 @@
-Internet: Google Chrome, Firefox, Microsoft Edge, Brave, Opera, Vivaldi, Tor Browser, Cloudflare One Client, Free Download Manager, qBittorrent, Rats Search, Microsoft News, Weather
-Chat: Discord, Slack, WhatsApp, Telegram, Microsoft Teams, Signal, Zoom, Phone Link
-Work: Word, Excel, PowerPoint, Outlook, Notion, OneNote, Obsidian, Microsoft To Do, Sticky Notes, OneDrive, iCloud, Calendar, Contacts, Mail, Notes, Reminders, Pages, Numbers, Keynote, Power Automate, Claude, ChatGPT, Copilot, DeepSeek
-Creative: Photoshop, Adobe Photoshop, Blender, Figma, Paint, Photos, Camera, Microsoft Clipchamp
-Developer: Visual Studio, GitHub Desktop, Docker Desktop, Git, Node.js, Install Additional Tools for Node.js, Sublime Text, Terminal, Ubuntu, WSL, Dev Home, Roblox Studio, Developer Command Prompt, Developer PowerShell, x64 Native Tools, x64_x86 Cross Tools, x86 Native Tools, x86_x64 Cross Tools, Debuggable Package Manager, Application Verifier, GPUView, PE Viewer, Windows App Cert Kit, Windows Performance, Windows Software Development Kit
-Music and video: Spotify, VLC media player, Media Player, Windows Media Player, Sound Recorder, FL Studio, FL Cloud Plugins, The God Particle, MiniMeters, OBS Studio, Dolby Access, DTS Sound Unbound, Realtek Audio Console
-Games: Steam, Epic Games Launcher, EA, XBOX, Game Bar, Lunar Client, Minecraft, Roblox Player, Solitaire, reWASD
-Windows tools: Task Manager, Control Panel, Registry Editor, Calculator, Settings, File Explorer, Notepad, Clock, Run, Snipping Tool, Microsoft Store, Click to Do, Feedback Hub, Get Help, Get Started, Quick Assist, Windows
+Internet: Google Chrome, Firefox, Brave, Opera, Vivaldi, Tor Browser, Cloudflare One Client, Free Download Manager, qBittorrent, Rats Search
+Chat: Discord, Slack, WhatsApp, Telegram, Signal, Zoom
+Work: Notion, Obsidian, iCloud, Calendar, Contacts, Mail, Notes, Reminders, Pages, Numbers, Keynote, Claude, ChatGPT, DeepSeek
+Creative: Photoshop, Adobe Photoshop, Blender, Figma
+Developer: GitHub Desktop, Docker Desktop, Git, Node.js, Install Additional Tools for Node.js, Sublime Text, Ubuntu, Roblox Studio, PE Viewer
+Music and video: Spotify, VLC media player, FL Studio, FL Cloud Plugins, The God Particle, MiniMeters, OBS Studio, Dolby Access, DTS Sound Unbound, Realtek Audio Console
+Games: Steam, Epic Games Launcher, EA, Lunar Client, Minecraft, Roblox Player, reWASD
+Microsoft: Microsoft, Word, Excel, PowerPoint, Outlook, OneNote, OneDrive, Copilot, Power Automate, Sticky Notes, Phone Link, Weather, Paint, Photos, Camera, Media Player, Windows Media Player, Sound Recorder, XBOX, Game Bar, Solitaire, Visual Studio, Terminal, WSL, Dev Home, Developer Command Prompt, Developer PowerShell, x64 Native Tools, x64_x86 Cross Tools, x86 Native Tools, x86_x64 Cross Tools, Debuggable Package Manager, Application Verifier, GPUView, Windows App Cert Kit, Windows Performance, Windows Software Development Kit
+Windows tools: Task Manager, Control Panel, Registry Editor, Calculator, Settings, File Explorer, Notepad, Clock, Run, Snipping Tool, Click to Do, Feedback Hub, Get Help, Get Started, Quick Assist, Remote Desktop Connection, Windows

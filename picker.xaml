@@ -86,11 +86,15 @@
       </Setter>
     </Style>
     <Style TargetType="Slider">
+      <Setter Property="Height" Value="44"/>
+      <Setter Property="SmallChange" Value="5"/>
+      <Setter Property="LargeChange" Value="10"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="Slider">
             <Grid Background="Transparent">
-              <Border Height="6" CornerRadius="3" Background="{DynamicResource Drop}" BorderBrush="{DynamicResource DropRim}" BorderThickness="1"/>
+              <Border x:Name="Line" Height="6" CornerRadius="3" Background="{DynamicResource Drop}" BorderBrush="{DynamicResource DropRim}" BorderThickness="1"/>
               <Track x:Name="PART_Track">
                 <Track.DecreaseRepeatButton><RepeatButton Command="Slider.DecreaseLarge" Opacity="0" Focusable="False"/></Track.DecreaseRepeatButton>
                 <Track.IncreaseRepeatButton><RepeatButton Command="Slider.IncreaseLarge" Opacity="0" Focusable="False"/></Track.IncreaseRepeatButton>
@@ -103,6 +107,9 @@
                 </Track.Thumb>
               </Track>
             </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Line" Property="BorderBrush" Value="{DynamicResource Text}"/></Trigger>
+            </ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>
       </Setter>
@@ -116,8 +123,8 @@
   <TextBlock x:Name="Hint" Text="Search apps" FontSize="19" Opacity="0.82" Margin="28,0" VerticalAlignment="Center"/>
   <TextBox x:Name="Search" FontSize="19" Margin="26,0,64,0" VerticalContentAlignment="Center" Background="Transparent" BorderThickness="0"
            Foreground="{DynamicResource Text}" CaretBrush="{DynamicResource Text}" AutomationProperties.Name="Search apps"/>
-  <Button x:Name="Gear" Focusable="False" Foreground="{DynamicResource Text}" HorizontalAlignment="Right" Margin="0,0,14,0" Width="44" Height="44" ToolTip="Size (Ctrl+,)"
-          AutomationProperties.Name="Size">
+  <Button x:Name="Gear" Focusable="False" Foreground="{DynamicResource Text}" HorizontalAlignment="Right" Margin="0,0,14,0" Width="44" Height="44" ToolTip="Settings (Ctrl+,)"
+          AutomationProperties.Name="Settings">
     <Button.Template>
       <ControlTemplate TargetType="Button">
         <Border x:Name="Back" CornerRadius="22" Background="Transparent">
@@ -142,12 +149,6 @@
              ScrollViewer.HorizontalScrollBarVisibility="Hidden" ScrollViewer.VerticalScrollBarVisibility="Disabled" ScrollViewer.CanContentScroll="False">
       <ListBox.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate></ListBox.ItemsPanel>
     </ListBox>
-    <DockPanel x:Name="SizeRow" Margin="28,0,24,0" Visibility="Hidden">
-      <TextBlock Text="Size" FontSize="15" VerticalAlignment="Center" Margin="0,0,16,0"/>
-      <Button x:Name="SizeDone" Content="Done" Style="{StaticResource Pill}" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="12,0,0,0"/>
-      <TextBlock x:Name="SizeText" DockPanel.Dock="Right" FontSize="15" Width="48" TextAlignment="Right" VerticalAlignment="Center"/>
-      <Slider x:Name="Sizer" Focusable="False" VerticalAlignment="Center" Height="44" SmallChange="0.05" LargeChange="0.1" AutomationProperties.Name="Size"/>
-    </DockPanel>
     <Canvas Grid.Row="1" Margin="14,0" ClipToBounds="True">
       <Border x:Name="TileDroplet" CornerRadius="18" Background="{DynamicResource Drop}" BorderBrush="{DynamicResource DropRim}" BorderThickness="1"/>
     </Canvas>
@@ -192,4 +193,36 @@
            Foreground="{DynamicResource Text}" HorizontalContentAlignment="Stretch" AutomationProperties.Name="Apps"
            ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.ScrollUnit="Pixel"/>
   <TextBlock x:Name="Status" Grid.Row="2" FontSize="13" Opacity="0.82" Margin="28,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+  <Border x:Name="Cover" Grid.Row="1" Grid.RowSpan="2" Panel.ZIndex="2" Background="Transparent" Visibility="Hidden"/>
+  <Border x:Name="Settings" Grid.Row="1" Grid.RowSpan="2" Panel.ZIndex="3" Width="420" HorizontalAlignment="Center" VerticalAlignment="Top" Padding="22,10,22,16"
+          CornerRadius="24" Background="{DynamicResource Sheet}" BorderBrush="{DynamicResource DropRim}" BorderThickness="1"
+          RenderTransformOrigin="1,0" Visibility="Hidden" KeyboardNavigation.TabNavigation="Cycle">
+    <Border.RenderTransform><ScaleTransform x:Name="SettingsScale"/></Border.RenderTransform>
+    <StackPanel>
+      <DockPanel>
+        <TextBlock Text="Size" FontSize="15" Width="96" VerticalAlignment="Center"/>
+        <TextBlock x:Name="SizeText" DockPanel.Dock="Right" FontSize="15" Width="52" TextAlignment="Right" VerticalAlignment="Center"/>
+        <Slider x:Name="Size" Minimum="75" Maximum="150" AutomationProperties.Name="Size"/>
+      </DockPanel>
+      <DockPanel>
+        <TextBlock Text="Smoothness" FontSize="15" Width="96" VerticalAlignment="Center"/>
+        <TextBlock x:Name="SmoothText" DockPanel.Dock="Right" FontSize="15" Width="52" TextAlignment="Right" VerticalAlignment="Center"/>
+        <Slider x:Name="Smooth" Minimum="0" Maximum="100" AutomationProperties.Name="Smoothness"/>
+      </DockPanel>
+      <DockPanel>
+        <TextBlock Text="Speed" FontSize="15" Width="96" VerticalAlignment="Center"/>
+        <TextBlock x:Name="SpeedText" DockPanel.Dock="Right" FontSize="15" Width="52" TextAlignment="Right" VerticalAlignment="Center"/>
+        <Slider x:Name="Speed" Minimum="50" Maximum="200" AutomationProperties.Name="Speed"/>
+      </DockPanel>
+      <DockPanel>
+        <TextBlock Text="See-through" FontSize="15" Width="96" VerticalAlignment="Center"/>
+        <TextBlock x:Name="ClearText" DockPanel.Dock="Right" FontSize="15" Width="52" TextAlignment="Right" VerticalAlignment="Center"/>
+        <Slider x:Name="Clear" Minimum="0" Maximum="60" AutomationProperties.Name="See-through"/>
+      </DockPanel>
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+        <Button x:Name="CancelSettings" Content="Cancel" Style="{StaticResource Pill}" Focusable="True"/>
+        <Button x:Name="ApplySettings" Content="Apply" Style="{StaticResource Pill}" Focusable="True"/>
+      </StackPanel>
+    </StackPanel>
+  </Border>
 </Grid>

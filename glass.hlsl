@@ -2,7 +2,7 @@
 sampler2D Behind : register(s1); // still picture of the screen behind the window
 float4 Panel : register(c0);     // left, top, right, bottom
 float4 Tint : register(c1);      // rgb, and 1 in w for light glass
-float4 Size : register(c2);      // window width and height
+float4 Size : register(c2);      // window width and height; how strong the tint is at the rim, and behind text
 
 float Edge(float2 p) // distance to the rounded panel, negative inside
 {
@@ -35,7 +35,7 @@ float4 main(float2 uv : TEXCOORD) : COLOR
     float2 bend = n * pow(1 - inside, 2.4) * 62;
     float3 glass = float3(Blurred(p - bend * 0.86).r, Blurred(p - bend).g, Blurred(p - bend * 1.14).b);
     glass = lerp(dot(glass, float3(0.299, 0.587, 0.114)), glass, 1.35);
-    glass = lerp(saturate(glass), Tint.rgb, lerp(0.44, 0.66, smoothstep(0, 1, inside))); // darker behind text
+    glass = lerp(saturate(glass), Tint.rgb, lerp(Size.z, Size.w, smoothstep(0, 1, inside))); // darker behind text
 
     float towardLight = saturate(dot(n, float2(-0.6, -0.8)));
     glass += smoothstep(2.2, 0.4, -d) * (0.14 + 0.5 * towardLight);

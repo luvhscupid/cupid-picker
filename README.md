@@ -11,8 +11,14 @@ To quit, right-click the cupid-evo icon in the tray (it may be behind the `^` ar
 
 To start it with Windows, tick "Start with Windows" in the tray menu; untick it to stop that. It then starts quietly, without showing the apps. If you move the folder, start cupid-evo there once and tick it again.
 
-## Size
-Click the gear next to the search box, press Ctrl+comma, or choose "Size..." in the tray menu. A slider takes the place of the categories; drag it, or use the left and right arrows, and everything resizes at once, never past the edge of the screen. Done, Enter or Esc keeps the size, in `%LOCALAPPDATA%\cupid-evo\settings.txt`.
+## Settings
+Click the gear next to the search box, press Ctrl+comma, or choose "Settings..." in the tray menu. A small panel pops out, and every change shows at once behind it:
+- **Size** of the whole picker, never past the edge of the screen.
+- **Smoothness** of the animation: low bounces, high glides without a bounce.
+- **Speed** of the animation.
+- **See-through**: how much of the screen shows through the glass. It does nothing when Windows' transparency is off. Very see-through glass can make text hard to read over a bright window.
+
+Apply (or Enter) keeps the changes, in `%LOCALAPPDATA%\cupid-evo\settings.txt`. Cancel, Esc or closing the picker drops them.
 
 ## Newest
 The first line of the grid shows the seven apps installed last. They are in their own groups too, and an app that is only updated doesn't come back here. You can drag an app out of this line into a group, but not into it.

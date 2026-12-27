@@ -423,23 +423,39 @@ static class Store
     static bool IsFileTrouble(Exception e) { return e is IOException || e is UnauthorizedAccessException; }
 }
 
+// All in percent, as the sliders show them.
 class Settings
 {
-    public const double Smallest = 0.75, Largest = 1.5;
+    static readonly string[] names = { "size", "smooth", "speed", "clear" };
+    static readonly double[] lowest = { 75, 0, 50, 0 }, highest = { 150, 100, 200, 60 }, standard = { 100, 27, 100, 34 };
 
     readonly string file;
-    public double Scale = 1;
+    public readonly double[] Values = (double[])standard.Clone();
 
     public Settings(string file)
     {
         this.file = file;
-        double size;
         foreach (var line in Store.Read(file))
-            if (line.StartsWith("size=") && double.TryParse(line.Substring(5), NumberStyles.Float, CultureInfo.InvariantCulture, out size)
-                && size >= Smallest && size <= Largest) Scale = size;
+        {
+            var parts = line.Split('=');
+            int at = Array.IndexOf(names, parts[0]);
+            double value;
+            if (at >= 0 && parts.Length == 2 && double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out value)
+                && value >= lowest[at] && value <= highest[at]) Values[at] = value;
+        }
     }
 
-    public bool Save() { return Store.Write(file, new[] { "size=" + Scale.ToString(CultureInfo.InvariantCulture) }); }
+    public const double Largest = 1.5;
+    public double Scale { get { return Values[0] / 100; } }
+    public double Damping { get { return 0.3 + 0.7 * Values[1] / 100; } } // 1: no bounce at all
+    public double Speed { get { return Values[2] / 100; } }
+    public double Tint { get { return 1 - Values[3] / 100; } }                                // behind text
+    public double RimTint { get { return 1 - Math.Min(1, Values[3] / 100 * 0.56 / 0.34); } } // 44% where the text has 66%, as designed
+
+    public bool Save()
+    {
+        return Store.Write(file, names.Select((name, i) => name + "=" + Values[i].ToString(CultureInfo.InvariantCulture)));
+    }
 
     public static bool SelfTest()
     {
@@ -447,11 +463,13 @@ class Settings
         try
         {
             var fresh = new Settings(file);
-            bool standard = fresh.Scale == 1;
-            fresh.Scale = 1.25;
-            bool saved = fresh.Save() && new Settings(file).Scale == 1.25;
-            File.WriteAllText(file, "size=40\nnonsense");
-            return standard && saved && new Settings(file).Scale == 1;
+            bool designed = fresh.Scale == 1 && fresh.Speed == 1 && Math.Abs(fresh.Damping - 0.49) < 0.002
+                && Math.Abs(fresh.Tint - 0.66) < 0.001 && Math.Abs(fresh.RimTint - 0.44) < 0.001;
+            fresh.Values[0] = 125;
+            fresh.Values[3] = 12.5;
+            bool saved = fresh.Save() && new Settings(file).Values.SequenceEqual(fresh.Values);
+            File.WriteAllText(file, "size=4000\nspeed=x\nnonsense");
+            return designed && saved && new Settings(file).Values.SequenceEqual(standard);
         }
         finally { File.Delete(file); }
     }
@@ -817,12 +835,13 @@ class Picker : Window
     // Sizes from the original design. The see-through margin leaves room for the bounce and the shadow.
     const double PanelWidth = 620, FullHeight = 560, BarHeight = 60, RowHeight = 56, ListEdge = 4, StatusHeight = 32;
     const double MarginSide = 60, MarginTop = 30, MarginBottom = 100;
-    double marginSide = MarginSide, marginTop = MarginTop; // wider while the size is being changed
+    double marginSide = MarginSide, marginTop = MarginTop; // at the largest size; wider at the others
     const double PourDelay = 0.17;
 
     readonly TextBox search;
     readonly History history;
-    readonly Settings settings;
+    Settings settings;
+    readonly string settingsFile;
     readonly string orderFile;
     readonly FrameworkElement ask, marker;
     readonly Image ghost;
@@ -833,10 +852,14 @@ class Picker : Window
     string dropGroup;     // null: letting go here changes nothing
     int dropIndex, waitingChip;
     double waited;
-    readonly Slider sizer;
-    readonly FrameworkElement sizeRow;
-    readonly TextBlock sizeText;
-    bool sizing;
+    readonly FrameworkElement sheet, cover; // the settings, and what keeps clicks off the grid behind them
+    readonly ScaleTransform sheetScale;
+    readonly Slider[] sliders;
+    readonly TextBlock[] values;
+    bool setting, filling;
+    double room = 1; // the largest size the window has space for
+    Spring ghostX, ghostY;
+    AppEntry landing; // let go, and still gliding to its place
     readonly ListBox rows, tiles, chips;
     readonly Droplet[] droplets;
     readonly TextBlock status, hint;
@@ -859,12 +882,13 @@ class Picker : Window
     Point lastMouse;
     Spring left, top, right, bottom, glide;
 
-    public Picker(History history, Settings settings, string orderFile)
+    public Picker(History history, string settingsFile, string orderFile)
     {
         this.orderFile = orderFile;
         order = new Arrangement(orderFile);
         this.history = history;
-        this.settings = settings;
+        this.settingsFile = settingsFile;
+        settings = new Settings(settingsFile);
         Title = "cupid-evo";
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
@@ -901,13 +925,20 @@ class Picker : Window
         ghost = (Image)content.FindName("Ghost");
         ((Button)content.FindName("SaveOrder")).Click += delegate { SaveOrder(); };
         ((Button)content.FindName("DropOrder")).Click += delegate { ForgetOrder(); };
-        ((Button)content.FindName("Gear")).Click += delegate { if (sizing) StopSizing(); else ShowSettings(); };
-        ((Button)content.FindName("SizeDone")).Click += delegate { StopSizing(); };
-        sizeRow = (FrameworkElement)content.FindName("SizeRow");
-        sizeText = (TextBlock)content.FindName("SizeText");
-        sizer = (Slider)content.FindName("Sizer");
-        sizer.Minimum = Settings.Smallest;
-        sizer.ValueChanged += delegate { if (sizing) UseSize(sizer.Value); };
+        ((Button)content.FindName("Gear")).Click += delegate { if (setting) CancelSettings(); else ShowSettings(); };
+        ((Button)content.FindName("ApplySettings")).Click += delegate { ApplySettings(); };
+        ((Button)content.FindName("CancelSettings")).Click += delegate { CancelSettings(); };
+        sheet = (FrameworkElement)content.FindName("Settings");
+        sheetScale = (ScaleTransform)content.FindName("SettingsScale");
+        cover = (FrameworkElement)content.FindName("Cover");
+        var names = new[] { "Size", "Smooth", "Speed", "Clear" }; // the order of Settings.Values
+        sliders = names.Select(n => (Slider)content.FindName(n)).ToArray();
+        values = names.Select(n => (TextBlock)content.FindName(n + "Text")).ToArray();
+        foreach (var slider in sliders) slider.ValueChanged += delegate { if (setting && !filling) UseSliders(); };
+        // Smoothness and speed show in the opening, so it plays again when one is let go.
+        foreach (var slider in new[] { sliders[1], sliders[2] })
+            slider.AddHandler(System.Windows.Controls.Primitives.Thumb.DragCompletedEvent,
+                new System.Windows.Controls.Primitives.DragCompletedEventHandler(delegate { if (setting) Replay(); }));
         search.TextChanged += delegate { typed = true; Refilter(null); };
         // A list that holds the mouse scrolls by itself, so the area around it holds it instead.
         home.PreviewMouseMove += (s, e) =>
@@ -1018,8 +1049,8 @@ class Picker : Window
     {
         if (!open) return;
         StopDrag();
-        StopSizing();
         open = false;
+        CancelSettings();
         StartMoving();
     }
 
@@ -1028,15 +1059,15 @@ class Picker : Window
     {
         var toUnits = HwndSource.FromHwnd(handle).CompositionTarget.TransformFromDevice;
         var area = Forms.Screen.FromPoint(Forms.Cursor.Position).WorkingArea;
-        // Never larger than the screen minus 24. While the size is being changed, the window has room for the largest.
+        // Never larger than the screen minus 24. The window always has space for the largest size, so changing it needs no new window.
         double most = Math.Min((area.Width * toUnits.M11 - 24) / PanelWidth, (area.Height * toUnits.M22 - 24) / FullHeight);
-        double scale = Math.Min(settings.Scale, most), room = sizing ? Math.Min(Settings.Largest, most) : scale;
-        sizer.Maximum = Math.Max(Settings.Smallest, Math.Min(Settings.Largest, most));
+        room = Math.Min(Settings.Largest, most);
+        sliders[0].Maximum = Math.Max(sliders[0].Minimum, room * 100);
         Width = (PanelWidth + 2 * MarginSide) * room;
         Height = (FullHeight + MarginTop + MarginBottom) * room;
         Left = (area.Left + area.Width / 2.0) * toUnits.M11 - Width / 2;
         Top = (area.Top + area.Height / 2.0) * toUnits.M22 - (FullHeight / 2 + MarginTop) * room;
-        Zoom(scale, room);
+        Zoom();
 
         bool contrast = SystemParameters.HighContrast;
         bool light = WindowsSetting("AppsUseLightTheme");
@@ -1044,6 +1075,7 @@ class Picker : Window
         content.Resources["Text"] = contrast ? SystemColors.WindowTextBrush
             : new SolidColorBrush(light ? Color.FromRgb(13, 29, 38) : Colors.White);
         content.Resources["Drop"] = new SolidColorBrush(Color.FromArgb((byte)(light ? 120 : 30), 255, 255, 255));
+        content.Resources["Sheet"] = contrast ? SystemColors.WindowBrush : new SolidColorBrush(Color.FromArgb(242, tint.R, tint.G, tint.B));
         content.Resources["DropRim"] = contrast ? SystemColors.HighlightBrush
             : new SolidColorBrush(light ? Color.FromArgb(60, 13, 29, 38) : Color.FromArgb(70, 255, 255, 255));
 
@@ -1061,29 +1093,25 @@ class Picker : Window
         glass.Effect = effect;
     }
 
-    // Fits the panel into a window made for a panel of the size "room", around the same middle.
-    void Zoom(double scale, double room)
+    // Fits the panel into the window, around the same middle at every size.
+    void Zoom()
     {
+        double scale = Math.Min(settings.Scale, room);
         zoom.ScaleX = zoom.ScaleY = scale;
         glass.Width = (PanelWidth + 2 * MarginSide) * room / scale;
         glass.Height = (FullHeight + MarginTop + MarginBottom) * room / scale;
         marginSide = (glass.Width - PanelWidth) / 2;
         marginTop = (FullHeight / 2 + MarginTop) * room / scale - FullHeight / 2;
-        if (effect != null) effect.SetValue(GlassEffect.SizeProperty, new Point4D(glass.Width, glass.Height, 0, 0));
+        if (effect != null) effect.SetValue(GlassEffect.SizeProperty, new Point4D(glass.Width, glass.Height, settings.RimTint, settings.Tint));
         Canvas.SetLeft(content, marginSide);
         Canvas.SetTop(content, marginTop);
     }
 
-    void UseSize(double scale)
+    // Shows a change of the settings at once, without the springs.
+    void UseSettings()
     {
-        settings.Scale = scale;
-        sizeText.Text = Math.Round(scale * 100) + "%";
-        Zoom(scale, Width / (PanelWidth + 2 * MarginSide));
-        JumpOpen();
-    }
-
-    void JumpOpen()
-    {
+        for (int i = 0; i < sliders.Length; i++) values[i].Text = Math.Round(settings.Values[i]) + "%";
+        Zoom();
         left.Target = marginSide;
         right.Target = marginSide + PanelWidth;
         top.Target = marginTop;
@@ -1093,36 +1121,70 @@ class Picker : Window
         StartMoving();
     }
 
-    // The slider takes the place of the category row, and the grid below it shows the size at once.
+    void UseSliders()
+    {
+        for (int i = 0; i < sliders.Length; i++) settings.Values[i] = sliders[i].Value;
+        UseSettings();
+    }
+
+    void Replay()
+    {
+        typed = false;
+        sinceOpen = 0;
+        AimAtBar();
+        left.Jump(); top.Jump(); right.Jump(); bottom.Jump();
+        RaiseTiles();
+        StartMoving();
+    }
+
     public void ShowSettings()
     {
+        if (setting) return;
         if (!open) ShowPicker();
-        search.Clear();
         StopDrag();
-        // Off the screen for a moment, so the glass gets a picture as large as the largest size without the picker in it.
-        open = false;
-        Hide();
-        DwmFlush();
-        sizing = open = true;
-        PrepareLook();
-        sizer.Value = settings.Scale;
-        UseSize(sizer.Value);
-        sizeRow.Visibility = Visibility.Visible;
-        chips.Visibility = Visibility.Hidden;
-        sinceOpen = PourDelay;
-        Show();
-        Activate();
+        search.Clear();
+        setting = filling = true;
+        for (int i = 0; i < sliders.Length; i++) sliders[i].Value = settings.Values[i];
+        filling = false;
+        for (int i = 0; i < sliders.Length; i++) values[i].Text = Math.Round(sliders[i].Value) + "%";
+        cover.Visibility = sheet.Visibility = Visibility.Visible;
+        Pop(0.5, 1, 0, 1, 320, new BackEase { Amplitude = 0.5 });
+        sliders[0].Focus();
+    }
+
+    void ApplySettings()
+    {
+        bool saved = settings.Save();
+        CloseSettings();
+        if (!saved) status.Text = "Could not save the settings. They count until cupid-evo stops.";
+    }
+
+    void CancelSettings()
+    {
+        if (!setting) return;
+        settings = new Settings(settingsFile);
+        if (open) UseSettings();
+        CloseSettings();
+    }
+
+    void CloseSettings()
+    {
+        setting = false;
+        cover.Visibility = Visibility.Hidden;
+        Pop(1, 0.5, 1, 0, 160, new CubicEase { EasingMode = EasingMode.EaseIn });
         search.Focus();
     }
 
-    void StopSizing()
+    // The settings grow out of the gear and go back into it.
+    void Pop(double from, double to, double fadeFrom, double fadeTo, double milliseconds, EasingFunctionBase ease)
     {
-        if (!sizing) return;
-        sizing = false;
-        sizeRow.Visibility = Visibility.Hidden;
-        chips.Visibility = Visibility.Visible;
-        StartMoving();
-        if (!settings.Save()) status.Text = "Could not save the size. It counts until cupid-evo stops.";
+        var time = TimeSpan.FromMilliseconds(SystemParameters.ClientAreaAnimation ? milliseconds / settings.Speed : 0);
+        var grow = new DoubleAnimation(from, to, time) { EasingFunction = ease };
+        var fade = new DoubleAnimation(fadeFrom, fadeTo, time);
+        fade.Completed += delegate { if (!setting) sheet.Visibility = Visibility.Hidden; };
+        sheetScale.BeginAnimation(ScaleTransform.ScaleXProperty, grow);
+        sheetScale.BeginAnimation(ScaleTransform.ScaleYProperty, grow);
+        sheet.BeginAnimation(OpacityProperty, fade);
     }
 
     static bool WindowsSetting(string name)
@@ -1173,6 +1235,8 @@ class Picker : Window
         if (now == lastFrame) return;
         double seconds = lastFrame == TimeSpan.Zero ? 0 : Math.Min(0.05, (now - lastFrame).TotalSeconds);
         lastFrame = now;
+        double real = seconds;
+        seconds *= settings.Speed;
         sinceOpen += seconds;
 
         // Opening: a small bar widens to the search bar, then the rest pours down.
@@ -1185,25 +1249,26 @@ class Picker : Window
         }
         else AimAtBar();
 
-        double speed = open ? 26.4 : 33, damping = open ? 0.49 : 0.9;
+        double speed = open ? 26.4 : 33, damping = open ? settings.Damping : 0.9;
         left.Step(seconds, speed, damping);
         right.Step(seconds, speed, damping);
         top.Step(seconds, speed, damping);
-        bottom.Step(seconds, speed, typed ? 0.9 : damping); // no bounce while typing, so no row is cut off
+        bottom.Step(seconds, speed, typed ? Math.Max(0.9, damping) : damping); // no bounce while typing, so no row is cut off
         if (!SystemParameters.ClientAreaAnimation)
         {
             sinceOpen = PourDelay;
             if (open) bottom.Target = marginTop + height;
             left.Jump(); right.Jump(); top.Jump(); bottom.Jump();
         }
-        if (dragging) DragStep(seconds);
-        bool restsInside = Glide(seconds) && !dragging;
+        if (dragging) DragStep(real);
+        bool restsInside = Glide(seconds) & MoveGhost(seconds) && !dragging;
         foreach (var droplet in droplets) restsInside &= droplet.Move(seconds);
         Draw();
 
         if (!open && bottom.Value - top.Value < 3)
         {
             StopMoving();
+            Land();
             Hide();
             if (effect != null) effect.ClearValue(GlassEffect.BehindProperty); // don't keep a picture of the screen
         }
@@ -1238,6 +1303,10 @@ class Picker : Window
         dragging = true;
         waitingChip = -1;
         ghost.Source = grabbed.Icon;
+        landing = null;
+        PlaceGhost(grabbed);
+        ghostX.Jump(); ghostY.Jump();
+        ghost.Visibility = Visibility.Visible;
         // Empty categories join at the end of the row, so an app can be dropped on them too.
         chips.ItemsSource = groups.Select(g => new { Name = (string)g.Name })
             .Concat(Categories.All.Where(c => groups.All(g => (string)g.Name != c)).Select(c => new { Name = c })).ToList();
@@ -1245,6 +1314,39 @@ class Picker : Window
         Fade(grabbed, 0.3);
         home.CaptureMouse();
         StartMoving();
+    }
+
+    // Aims the dragged icon at an app's own icon. False when that isn't on the screen.
+    bool PlaceGhost(AppEntry app)
+    {
+        var tile = tiles.ItemContainerGenerator.ContainerFromItem(app) as FrameworkElement;
+        if (tile == null || !tile.IsVisible) return false;
+        var at = tile.TranslatePoint(new Point(tile.ActualWidth / 2 - 23, 11), content);
+        ghostX.Target = at.X;
+        ghostY.Target = at.Y;
+        double top = tiles.TranslatePoint(new Point(), content).Y;
+        return at.Y > top - 46 && at.Y < top + tiles.ActualHeight;
+    }
+
+    // The dragged icon glides after the mouse, and into its place when it is let go. True when it has nothing left to do.
+    bool MoveGhost(double seconds)
+    {
+        if (landing != null && !PlaceGhost(landing)) Land();
+        if (!dragging && landing == null) return true;
+        ghostX.Step(seconds, dragging ? 60 : 30, dragging ? 1 : Math.Max(0.7, settings.Damping));
+        ghostY.Step(seconds, dragging ? 60 : 30, dragging ? 1 : Math.Max(0.7, settings.Damping));
+        if (!SystemParameters.ClientAreaAnimation) { ghostX.Jump(); ghostY.Jump(); }
+        Canvas.SetLeft(ghost, ghostX.Value);
+        Canvas.SetTop(ghost, ghostY.Value);
+        if (landing != null && ghostX.Resting && ghostY.Resting) Land();
+        return !dragging && landing == null;
+    }
+
+    void Land()
+    {
+        if (landing != null) Fade(landing, 1);
+        landing = null;
+        if (!dragging) ghost.Visibility = Visibility.Hidden;
     }
 
     void Fade(AppEntry app, double opacity)
@@ -1259,8 +1361,8 @@ class Picker : Window
     {
         if (!dragging) return;
         dragging = false;
-        ghost.Visibility = marker.Visibility = Visibility.Hidden;
-        Fade(grabbed, 1);
+        marker.Visibility = Visibility.Hidden;
+        landing = grabbed;
         grabbed = null;
         home.ReleaseMouseCapture();
         pinned = -1;
@@ -1276,9 +1378,8 @@ class Picker : Window
     {
         const double edge = 28, perSecond = 700, wait = 0.35;
         var at = Mouse.GetPosition(content);
-        Canvas.SetLeft(ghost, at.X - 23);
-        Canvas.SetTop(ghost, at.Y - 23);
-        ghost.Visibility = Visibility.Visible;
+        ghostX.Target = at.X - 23;
+        ghostY.Target = at.Y - 23;
         marker.Visibility = Visibility.Hidden;
         dropGroup = null;
 
@@ -1358,11 +1459,49 @@ class Picker : Window
     void ShowOrder(AppEntry select, bool stay)
     {
         double offset = ViewerOf(tiles).VerticalOffset;
+        var before = TilePlaces();
+        bool dropped = landing != null;
         tiles.SelectedItem = select;
         FillGrid();
         tiles.UpdateLayout();
         if (stay) ViewerOf(tiles).ScrollToVerticalOffset(offset);
         else Select(tiles.SelectedIndex);
+        tiles.UpdateLayout();
+        if (dropped) { landing = select; Fade(select, 0); }
+        SlideTiles(before, dropped ? select : null);
+        StartMoving();
+    }
+
+    Dictionary<string, Point> TilePlaces()
+    {
+        var places = new Dictionary<string, Point>();
+        foreach (AppEntry app in tiles.Items)
+        {
+            var tile = tiles.ItemContainerGenerator.ContainerFromItem(app) as FrameworkElement;
+            if (tile != null) places[(app.Group == Apps.Newest) + app.Name + "\t" + app.Id] = tile.TranslatePoint(new Point(), tiles);
+        }
+        return places;
+    }
+
+    // Apps that got another place slide there from the old one.
+    void SlideTiles(Dictionary<string, Point> before, AppEntry except)
+    {
+        if (!SystemParameters.ClientAreaAnimation) return;
+        var time = TimeSpan.FromMilliseconds(320 / settings.Speed);
+        var ease = new CubicEase();
+        var after = TilePlaces();
+        foreach (AppEntry app in tiles.Items)
+        {
+            string key = (app.Group == Apps.Newest) + app.Name + "\t" + app.Id;
+            Point old, now;
+            if (app == except || !before.TryGetValue(key, out old) || !after.TryGetValue(key, out now)) continue;
+            bool seen = Math.Max(old.Y, now.Y) > -100 && Math.Min(old.Y, now.Y) < tiles.ActualHeight;
+            if (!seen || (old - now).Length < 1) continue;
+            var shift = new TranslateTransform();
+            ((FrameworkElement)tiles.ItemContainerGenerator.ContainerFromItem(app)).RenderTransform = shift;
+            shift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(old.X - now.X, 0, time) { EasingFunction = ease });
+            shift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(old.Y - now.Y, 0, time) { EasingFunction = ease });
+        }
     }
 
     void SaveOrder()
@@ -1420,15 +1559,16 @@ class Picker : Window
         {
             var tile = (FrameworkElement)tiles.ItemContainerGenerator.ContainerFromItem(tiles.Items[i]);
             if (tile == null) return;
-            var start = TimeSpan.FromMilliseconds(60 + 14 * Math.Min(i, 24));
-            var end = start + TimeSpan.FromMilliseconds(420);
+            var start = TimeSpan.FromMilliseconds((60 + 14 * Math.Min(i, 24)) / settings.Speed);
+            var end = start + TimeSpan.FromMilliseconds(420 / settings.Speed);
+            double bounce = 0.4 * (1 - settings.Damping) / 0.51; // as designed at the standard smoothness
             var shift = new TranslateTransform();
             var size = new ScaleTransform();
             tile.RenderTransformOrigin = new Point(0.5, 0.5);
             tile.RenderTransform = new TransformGroup { Children = { size, shift } };
-            shift.BeginAnimation(TranslateTransform.YProperty, Rise(14, 0, start, end, new BackEase { Amplitude = 0.4 }));
-            size.BeginAnimation(ScaleTransform.ScaleXProperty, Rise(0.9, 1, start, end, new BackEase { Amplitude = 0.4 }));
-            size.BeginAnimation(ScaleTransform.ScaleYProperty, Rise(0.9, 1, start, end, new BackEase { Amplitude = 0.4 }));
+            shift.BeginAnimation(TranslateTransform.YProperty, Rise(14, 0, start, end, new BackEase { Amplitude = bounce }));
+            size.BeginAnimation(ScaleTransform.ScaleXProperty, Rise(0.9, 1, start, end, new BackEase { Amplitude = bounce }));
+            size.BeginAnimation(ScaleTransform.ScaleYProperty, Rise(0.9, 1, start, end, new BackEase { Amplitude = bounce }));
             tile.BeginAnimation(OpacityProperty, Rise(0, 1, start, end, new CubicEase()));
         }
     }
@@ -1488,6 +1628,7 @@ class Picker : Window
     void FillGrid()
     {
         StopDrag();
+        Land();
         var keep = list.SelectedItem as AppEntry;
         var view = new ListCollectionView(Apps.Home(apps, showHidden, order));
         view.GroupDescriptions.Add(new PropertyGroupDescription("Group"));
@@ -1501,7 +1642,7 @@ class Picker : Window
     {
         StopDrag();
         bool typing = search.Text.Trim() != "";
-        if (typing) StopSizing();
+        if (typing) CancelSettings();
         var found = typing ? Apps.Search(apps, search.Text, history) : new List<AppEntry>();
         var shown = found.Where(a => showHidden || !a.Hidden).ToList();
         hiddenMatches = found.Count - shown.Count;
@@ -1569,8 +1710,12 @@ class Picker : Window
     void OnKey(object sender, KeyEventArgs e)
     {
         if (dragging) { if (e.Key == Key.Escape) StopDrag(); }
-        else if (sizing && (e.Key == Key.Escape || e.Key == Key.Enter)) StopSizing();
-        else if (sizing && (e.Key == Key.Left || e.Key == Key.Right)) sizer.Value += e.Key == Key.Left ? -0.05 : 0.05;
+        else if (setting)
+        {
+            if (e.Key == Key.Escape) CancelSettings();
+            else if (e.Key == Key.Enter && !(Keyboard.FocusedElement is Button)) ApplySettings();
+            else return; // Tab and the arrows work the sliders
+        }
         else if (e.Key == Key.Escape) HidePicker();
         else if (e.Key == Key.S && Keyboard.Modifiers == ModifierKeys.Control) SaveOrder();
         else if (e.Key == Key.OemComma && Keyboard.Modifiers == ModifierKeys.Control) ShowSettings();
@@ -1661,7 +1806,7 @@ static class Program
             int other = Array.IndexOf(args, "--data") + 1;
             string data = other > 0 && other < args.Length ? args[other] : System.IO.Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "cupid-evo");
-            var picker = new Picker(new History(System.IO.Path.Combine(data, "launches.txt")), new Settings(System.IO.Path.Combine(data, "settings.txt")),
+            var picker = new Picker(new History(System.IO.Path.Combine(data, "launches.txt")), System.IO.Path.Combine(data, "settings.txt"),
                 System.IO.Path.Combine(data, "order.txt"));
             if (!picker.TakeShortcut())
             {
@@ -1687,7 +1832,7 @@ static class Program
                 tray.ContextMenu = new Forms.ContextMenu(new[]
                 {
                     new Forms.MenuItem("Show apps", delegate { picker.ShowPicker(); }),
-                    new Forms.MenuItem("Size...", delegate { picker.ShowSettings(); }),
+                    new Forms.MenuItem("Settings...", delegate { picker.ShowSettings(); }),
                     useKey,
                     showHidden,
                     startUp,

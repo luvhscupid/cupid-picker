@@ -647,7 +647,7 @@ class ShellMenu
     void DressUp(bool pinned)
     {
         const int typeAndIcon = 0x100 | 0x80, iconOnly = 0x80, separator = 0x800, lastBuiltIn = 11; // 1 to 11 and -1 stand for icons Windows draws itself
-        int wide = Forms.SystemInformation.SmallIconSize.Width, tall = wide * 22 / 16;
+        int wide = Forms.SystemInformation.SmallIconSize.Width, tall = wide * 18 / 16;
         for (int i = 0; i < GetMenuItemCount(menu); i++)
         {
             var entry = new Entry { Size = Marshal.SizeOf(typeof(Entry)), Mask = typeAndIcon };

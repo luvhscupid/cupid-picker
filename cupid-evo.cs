@@ -1191,7 +1191,7 @@ class Picker : Window
     public const double PanelWidth = 620;
     const double FullHeight = 560, BigWidth = 900, BigHeight = 740, BarHeight = 60, RowHeight = 56, ListEdge = 4, StatusHeight = 32;
     const double MarginSide = 60, MarginTop = 30, MarginBottom = 100;
-    const double PourDelay = 0.17, FadeTop = 40, FadeBottom = 64;
+    const double Away = -20000, FadeTop = 40, FadeBottom = 64;
 
     readonly TextBox search;
     readonly History history;
@@ -1237,8 +1237,9 @@ class Picker : Window
     IList<CollectionViewGroup> groups = new List<CollectionViewGroup>();
     int hiddenMatches, pinned = -1; // pinned: the chip clicked last, until the user scrolls or moves on
     string message = "Loading apps... ", shownBy = Shortcut;
-    bool loading, open, typed, moving;
-    double panelWidth = PanelWidth, fullHeight = FullHeight, height = FullHeight, sinceOpen;
+    bool loading, open, typed, moving, stale;
+    bool? lightLook; // the colours in use; null: none yet, or high contrast
+    double panelWidth = PanelWidth, fullHeight = FullHeight, height = FullHeight;
     TimeSpan lastFrame;
     Point lastMouse;
     Spring left, top, right, bottom, glide;
@@ -1407,6 +1408,7 @@ class Picker : Window
             Hide();
             DwmFlush(); // waits until the window is really off the screen
         }
+        if (!open && Left == Away) Hide(); // still warming up
         if (unsaved) ForgetOrder();
         search.Clear();
         typed = false;
@@ -1414,14 +1416,11 @@ class Picker : Window
         if (!open)
         {
             open = true;
-            sinceOpen = 0;
             // Still closing: turn around with the picture already held, so the glass never photographs itself.
             if (!IsVisible)
             {
                 PrepareLook();
-                AimAtBar();
-                left.Jump(); top.Jump(); right.Jump(); bottom.Jump();
-                Draw();
+                StartHalfOpen();
             }
             StartMoving();
         }
@@ -1431,7 +1430,20 @@ class Picker : Window
         Activate();
         search.Focus();
         RaiseTiles();
-        Reload();
+        if (apps.Count == 0) Reload(); else stale = true; // read again once the opening is over, so it stays smooth
+    }
+
+    // Draws the picker once where nobody sees it: building the grid takes a third of a second, too long for a key press.
+    // It closes by itself, like any picker that isn't open.
+    void WarmUp()
+    {
+        if (open || IsVisible) return;
+        PrepareLook();
+        StartHalfOpen();
+        Left = Away;
+        ShowActivated = false;
+        Show();
+        ShowActivated = true;
     }
 
     void HidePicker()
@@ -1461,12 +1473,16 @@ class Picker : Window
         tileArea.Effect = rowArea.Effect = contrast ? null : fade;
         bool light = WindowsSetting("AppsUseLightTheme");
         Color tint = light ? Color.FromRgb(247, 251, 255) : Color.FromRgb(13, 23, 33);
-        content.Resources["Text"] = contrast ? SystemColors.WindowTextBrush
-            : new SolidColorBrush(light ? Color.FromRgb(13, 29, 38) : Colors.White);
-        content.Resources["Drop"] = new SolidColorBrush(Color.FromArgb((byte)(light ? 120 : 30), 255, 255, 255));
-        content.Resources["Sheet"] = contrast ? SystemColors.WindowBrush : new SolidColorBrush(Color.FromArgb(242, tint.R, tint.G, tint.B));
-        content.Resources["DropRim"] = contrast ? SystemColors.HighlightBrush
-            : new SolidColorBrush(light ? Color.FromArgb(60, 13, 29, 38) : Color.FromArgb(70, 255, 255, 255));
+        if (contrast || lightLook != light) // setting them again would draw every tile again
+        {
+            content.Resources["Text"] = contrast ? SystemColors.WindowTextBrush
+                : new SolidColorBrush(light ? Color.FromRgb(13, 29, 38) : Colors.White);
+            content.Resources["Drop"] = new SolidColorBrush(Color.FromArgb((byte)(light ? 120 : 30), 255, 255, 255));
+            content.Resources["Sheet"] = contrast ? SystemColors.WindowBrush : new SolidColorBrush(Color.FromArgb(242, tint.R, tint.G, tint.B));
+            content.Resources["DropRim"] = contrast ? SystemColors.HighlightBrush
+                : new SolidColorBrush(light ? Color.FromArgb(60, 13, 29, 38) : Color.FromArgb(70, 255, 255, 255));
+            lightLook = contrast ? (bool?)null : light;
+        }
 
         if (effect == null || contrast || !WindowsSetting("EnableTransparency"))
         {
@@ -1485,9 +1501,12 @@ class Picker : Window
     void UseSettings()
     {
         double icon = 46 * settings.Scale, corner = 13 * settings.Scale;
-        content.Resources["IconSize"] = icon;
-        content.Resources["IconShape"] = new RectangleGeometry(new Rect(0, 0, icon, icon), corner, corner);
-        content.Resources["TileText"] = Math.Max(10.5, Math.Min(14, 12 * settings.Scale));
+        if (!icon.Equals(content.Resources["IconSize"])) // setting them again would lay out every tile again
+        {
+            content.Resources["IconSize"] = icon;
+            content.Resources["IconShape"] = new RectangleGeometry(new Rect(0, 0, icon, icon), corner, corner);
+            content.Resources["TileText"] = Math.Max(10.5, Math.Min(14, 12 * settings.Scale));
+        }
         if (!Columns.Equals(content.Resources["Columns"]))
         {
             var before = TilePlaces();
@@ -1586,9 +1605,7 @@ class Picker : Window
     void Replay()
     {
         typed = false;
-        sinceOpen = 0;
-        AimAtBar();
-        left.Jump(); top.Jump(); right.Jump(); bottom.Jump();
+        StartHalfOpen();
         RaiseTiles();
         StartMoving();
     }
@@ -1669,6 +1686,17 @@ class Picker : Window
         top.Target = bottom.Target = PanelTop + BarHeight / 2;
     }
 
+    // The opening starts with the first apps already in view and grows from there.
+    void StartHalfOpen()
+    {
+        left.Target = PanelLeft + 30;
+        right.Target = PanelLeft + panelWidth - 30;
+        top.Target = PanelTop + 15;
+        bottom.Target = PanelTop + fullHeight / 2;
+        left.Jump(); top.Jump(); right.Jump(); bottom.Jump();
+        Draw();
+    }
+
     void StartMoving()
     {
         if (moving) return;
@@ -1691,15 +1719,13 @@ class Picker : Window
         lastFrame = now;
         double real = seconds;
         seconds *= settings.Speed;
-        sinceOpen += seconds;
 
-        // Opening: a small bar widens to the search bar, then the rest pours down.
         if (open)
         {
             left.Target = PanelLeft;
             right.Target = PanelLeft + panelWidth;
             top.Target = PanelTop;
-            bottom.Target = PanelTop + (sinceOpen < PourDelay ? BarHeight : height);
+            bottom.Target = PanelTop + height;
         }
         else AimAtBar();
 
@@ -1711,8 +1737,6 @@ class Picker : Window
         bottom.Step(seconds, speed, typed ? Math.Max(0.9, damping) : damping); // no bounce while typing, so no row is cut off
         if (!SystemParameters.ClientAreaAnimation)
         {
-            sinceOpen = PourDelay;
-            if (open) bottom.Target = PanelTop + height;
             left.Jump(); right.Jump(); top.Jump(); bottom.Jump();
         }
         if (dragging) DragStep(real);
@@ -1727,11 +1751,13 @@ class Picker : Window
             Land();
             Hide();
             if (effect != null) effect.ClearValue(GlassEffect.BehindProperty); // don't keep a picture of the screen
+            if (stale) Reload();
         }
-        else if (open && sinceOpen >= PourDelay && left.Resting && right.Resting && top.Resting && bottom.Resting && restsInside)
+        else if (open && left.Resting && right.Resting && top.Resting && bottom.Resting && restsInside)
         {
             resizing = false;
             StopMoving();
+            if (stale) Reload();
         }
     }
 
@@ -2097,8 +2123,8 @@ class Picker : Window
         {
             var tile = (FrameworkElement)tiles.ItemContainerGenerator.ContainerFromItem(tiles.Items[i]);
             if (tile == null) return;
-            var start = TimeSpan.FromMilliseconds((60 + 14 * Math.Min(i, 24)) / settings.Speed);
-            var end = start + TimeSpan.FromMilliseconds(420 / settings.Speed);
+            var start = TimeSpan.FromMilliseconds(4 * Math.Min(i, 24) / settings.Speed);
+            var end = start + TimeSpan.FromMilliseconds(240 / settings.Speed);
             double bounce = 0.4 * (1 - settings.Damping) / 0.51; // as designed at the standard smoothness
             var shift = new TranslateTransform();
             var size = new ScaleTransform();
@@ -2107,7 +2133,6 @@ class Picker : Window
             shift.BeginAnimation(TranslateTransform.YProperty, Rise(14, 0, start, end, new BackEase { Amplitude = bounce }));
             size.BeginAnimation(ScaleTransform.ScaleXProperty, Rise(0.9, 1, start, end, new BackEase { Amplitude = bounce }));
             size.BeginAnimation(ScaleTransform.ScaleYProperty, Rise(0.9, 1, start, end, new BackEase { Amplitude = bounce }));
-            tile.BeginAnimation(OpacityProperty, Rise(0, 1, start, end, new CubicEase()));
         }
     }
 
@@ -2120,11 +2145,12 @@ class Picker : Window
         return steps;
     }
 
-    // Reading the apps takes about a second, so the window shows first and the list catches up.
+    // Reading the apps takes about a second, so it happens in the background and the list catches up.
     public void Reload()
     {
         if (loading) return;
         loading = true;
+        stale = false;
         var thread = new Thread(() =>
         {
             List<AppEntry> fresh = null;
@@ -2134,6 +2160,7 @@ class Picker : Window
                 foreach (var app in fresh)
                     if (icons.ContainsKey(app.Id)) app.SetIcon(icons[app.Id]);
             Dispatcher.BeginInvoke(new Action(() => UseApps(fresh, error)));
+            int known = icons.Count;
             if (fresh != null)
                 foreach (var app in fresh)
                     if (!icons.ContainsKey(app.Id))
@@ -2142,7 +2169,7 @@ class Picker : Window
                         var ready = app;
                         Dispatcher.BeginInvoke(new Action(() => ready.SetIcon(icon)));
                     }
-            Dispatcher.BeginInvoke(new Action(() => loading = false));
+            Dispatcher.BeginInvoke(new Action(() => { loading = false; if (icons.Count > known) WarmUp(); }));
         });
         thread.SetApartmentState(ApartmentState.STA);
         thread.IsBackground = true;
@@ -2158,6 +2185,7 @@ class Picker : Window
         apps = fresh;
         FillGrid();
         if (firstTime) RaiseTiles();
+        WarmUp();
     }
 
     bool showHidden;

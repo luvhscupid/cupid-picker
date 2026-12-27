@@ -67,6 +67,46 @@
         </Setter.Value>
       </Setter>
     </Style>
+    <Style x:Key="Pill" TargetType="Button">
+      <Setter Property="Focusable" Value="False"/>
+      <Setter Property="Foreground" Value="{DynamicResource Text}"/>
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="Margin" Value="6,0,0,0"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Back" CornerRadius="13" Padding="14,3,14,4" Background="{DynamicResource Drop}" BorderBrush="{DynamicResource DropRim}" BorderThickness="1">
+              <ContentPresenter/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Back" Property="BorderBrush" Value="{DynamicResource Text}"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="Slider">
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Slider">
+            <Grid Background="Transparent">
+              <Border Height="6" CornerRadius="3" Background="{DynamicResource Drop}" BorderBrush="{DynamicResource DropRim}" BorderThickness="1"/>
+              <Track x:Name="PART_Track">
+                <Track.DecreaseRepeatButton><RepeatButton Command="Slider.DecreaseLarge" Opacity="0" Focusable="False"/></Track.DecreaseRepeatButton>
+                <Track.IncreaseRepeatButton><RepeatButton Command="Slider.IncreaseLarge" Opacity="0" Focusable="False"/></Track.IncreaseRepeatButton>
+                <Track.Thumb>
+                  <Thumb Focusable="False">
+                    <Thumb.Template>
+                      <ControlTemplate TargetType="Thumb"><Ellipse Width="26" Height="26" Fill="{DynamicResource Text}"/></ControlTemplate>
+                    </Thumb.Template>
+                  </Thumb>
+                </Track.Thumb>
+              </Track>
+            </Grid>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
   </Grid.Resources>
   <Grid.RowDefinitions>
     <RowDefinition Height="60"/>
@@ -76,8 +116,8 @@
   <TextBlock x:Name="Hint" Text="Search apps" FontSize="19" Opacity="0.82" Margin="28,0" VerticalAlignment="Center"/>
   <TextBox x:Name="Search" FontSize="19" Margin="26,0,64,0" VerticalContentAlignment="Center" Background="Transparent" BorderThickness="0"
            Foreground="{DynamicResource Text}" CaretBrush="{DynamicResource Text}" AutomationProperties.Name="Search apps"/>
-  <Button x:Name="Gear" Focusable="False" Foreground="{DynamicResource Text}" HorizontalAlignment="Right" Margin="0,0,14,0" Width="44" Height="44" ToolTip="Settings (Ctrl+,)"
-          AutomationProperties.Name="Settings">
+  <Button x:Name="Gear" Focusable="False" Foreground="{DynamicResource Text}" HorizontalAlignment="Right" Margin="0,0,14,0" Width="44" Height="44" ToolTip="Size (Ctrl+,)"
+          AutomationProperties.Name="Size">
     <Button.Template>
       <ControlTemplate TargetType="Button">
         <Border x:Name="Back" CornerRadius="22" Background="Transparent">
@@ -102,6 +142,12 @@
              ScrollViewer.HorizontalScrollBarVisibility="Hidden" ScrollViewer.VerticalScrollBarVisibility="Disabled" ScrollViewer.CanContentScroll="False">
       <ListBox.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate></ListBox.ItemsPanel>
     </ListBox>
+    <DockPanel x:Name="SizeRow" Margin="28,0,24,0" Visibility="Hidden">
+      <TextBlock Text="Size" FontSize="15" VerticalAlignment="Center" Margin="0,0,16,0"/>
+      <Button x:Name="SizeDone" Content="Done" Style="{StaticResource Pill}" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="12,0,0,0"/>
+      <TextBlock x:Name="SizeText" DockPanel.Dock="Right" FontSize="15" Width="48" TextAlignment="Right" VerticalAlignment="Center"/>
+      <Slider x:Name="Sizer" Focusable="False" VerticalAlignment="Center" Height="44" SmallChange="0.05" LargeChange="0.1" AutomationProperties.Name="Size"/>
+    </DockPanel>
     <Canvas Grid.Row="1" Margin="14,0" ClipToBounds="True">
       <Border x:Name="TileDroplet" CornerRadius="18" Background="{DynamicResource Drop}" BorderBrush="{DynamicResource DropRim}" BorderThickness="1"/>
     </Canvas>
@@ -136,28 +182,8 @@
     <Image x:Name="Ghost" Width="46" Height="46" Opacity="0.9" RenderOptions.BitmapScalingMode="HighQuality" Visibility="Hidden"/>
   </Canvas>
   <StackPanel x:Name="Ask" Grid.Row="2" Panel.ZIndex="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,24,0" Visibility="Hidden">
-    <StackPanel.Resources>
-      <Style TargetType="Button">
-        <Setter Property="Focusable" Value="False"/>
-        <Setter Property="Foreground" Value="{DynamicResource Text}"/>
-        <Setter Property="FontSize" Value="13"/>
-        <Setter Property="Margin" Value="6,0,0,0"/>
-        <Setter Property="Template">
-          <Setter.Value>
-            <ControlTemplate TargetType="Button">
-              <Border x:Name="Back" CornerRadius="13" Padding="14,3,14,4" Background="{DynamicResource Drop}" BorderBrush="{DynamicResource DropRim}" BorderThickness="1">
-                <ContentPresenter/>
-              </Border>
-              <ControlTemplate.Triggers>
-                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Back" Property="BorderBrush" Value="{DynamicResource Text}"/></Trigger>
-              </ControlTemplate.Triggers>
-            </ControlTemplate>
-          </Setter.Value>
-        </Setter>
-      </Style>
-    </StackPanel.Resources>
-    <Button x:Name="SaveOrder" Content="Save" ToolTip="Ctrl+S"/>
-    <Button x:Name="DropOrder" Content="Don't save"/>
+    <Button x:Name="SaveOrder" Style="{StaticResource Pill}" Content="Save" ToolTip="Ctrl+S"/>
+    <Button x:Name="DropOrder" Style="{StaticResource Pill}" Content="Don't save"/>
   </StackPanel>
   <Canvas Grid.Row="1" Margin="14,0" ClipToBounds="True">
     <Border x:Name="Droplet" CornerRadius="18" Background="{DynamicResource Drop}" BorderBrush="{DynamicResource DropRim}" BorderThickness="1"/>

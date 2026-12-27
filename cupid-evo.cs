@@ -11,7 +11,6 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Interop;
@@ -33,14 +32,24 @@ class AppEntry : INotifyPropertyChanged
     public bool Hidden;              // an uninstaller, manual or web link
     public string Category;          // where the rules put it
     public string Group { get; set; } // where the grid shows it
+    public DateTime Installed;       // MinValue: not known
+    public AppEntry Twin;            // the same app in the Newest group
     public string Label { get; set; }
     public ImageSource Icon { get; private set; }
     public event PropertyChangedEventHandler PropertyChanged;
     public override string ToString() { return Label; }
 
+    public AppEntry Copy()
+    {
+        Twin = (AppEntry)MemberwiseClone();
+        Twin.PropertyChanged = null;
+        return Twin;
+    }
+
     public void SetIcon(ImageSource icon)
     {
         Icon = icon;
+        if (Twin != null) Twin.SetIcon(icon);
         if (PropertyChanged != null) PropertyChanged(this, new PropertyChangedEventArgs("Icon"));
     }
 }
@@ -123,11 +132,10 @@ class GlassEffect : ShaderEffect
             new UIPropertyMetadata(new Point4D(), PixelShaderConstantCallback(register)));
     }
 
-    public GlassEffect(Size window)
+    public GlassEffect()
     {
         PixelShader = new PixelShader();
         PixelShader.SetStreamSource(new MemoryStream(Compile()));
-        SetValue(SizeProperty, new Point4D(window.Width, window.Height, 0, 0));
         foreach (var property in new[] { BehindProperty, PanelProperty, TintProperty, SizeProperty }) UpdateShaderValue(property);
     }
 
@@ -153,13 +161,15 @@ static class Apps
     {
         dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application"));
         var found = new List<AppEntry>();
+        var shortcuts = StartMenuDates();
         foreach (dynamic item in shell.NameSpace("shell:AppsFolder").Items())
         {
             string name = item.Name, id = item.Path, file = item.ExtendedProperty("System.Link.TargetParsingPath") as string ?? "";
             found.Add(new AppEntry
             {
                 Name = name, Id = id, Target = "shell:AppsFolder\\" + id,
-                Category = Categories.Of(name, file, id), Hidden = Categories.IsClutter(name, file)
+                Category = Categories.Of(name, file, id), Hidden = Categories.IsClutter(name, file),
+                Installed = InstalledOn(name, id, file, shortcuts)
             });
         }
 
@@ -170,6 +180,42 @@ static class Apps
                 app.Label = sameName.Count() > 1 ? app.Name + "  (" + app.Id + ")" : app.Name;
         apps.AddRange(FindShortcuts(apps));
         return apps;
+    }
+
+    // When each Start menu shortcut was made, by name.
+    static Dictionary<string, DateTime> StartMenuDates()
+    {
+        var dates = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+        var folders = new Stack<string>(new[] { Environment.GetFolderPath(Environment.SpecialFolder.StartMenu),
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonStartMenu) });
+        while (folders.Count > 0)
+            try
+            {
+                var folder = new DirectoryInfo(folders.Pop());
+                foreach (var file in folder.GetFiles())
+                {
+                    string name = System.IO.Path.GetFileNameWithoutExtension(file.Name);
+                    if (!dates.ContainsKey(name) || file.CreationTime < dates[name]) dates[name] = file.CreationTime;
+                }
+                foreach (var inside in folder.GetDirectories()) folders.Push(inside.FullName);
+            }
+            catch (Exception e) { if (!(e is IOException || e is UnauthorizedAccessException)) throw; } // a folder this account can't read
+        return dates;
+    }
+
+    // Store apps: when their data folder was made. Others: the shortcut or the program's folder, whichever is older,
+    // because an update can renew one of them.
+    static DateTime InstalledOn(string name, string id, string file, Dictionary<string, DateTime> shortcuts)
+    {
+        int bang = id.IndexOf('!');
+        string data = bang < 0 ? null : System.IO.Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Packages", id.Substring(0, bang));
+        if (data != null && Directory.Exists(data)) return Directory.GetCreationTime(data);
+        DateTime date;
+        if (!shortcuts.TryGetValue(name, out date)) return DateTime.MinValue;
+        if (!File.Exists(file)) return date;
+        var folder = Directory.GetCreationTime(System.IO.Path.GetDirectoryName(file));
+        return folder < date ? folder : date;
     }
 
     // Asks Everything for every shortcut on the PC that isn't an app already. What the user types is never passed on.
@@ -209,12 +255,17 @@ static class Apps
         using (Process.Start(new ProcessStartInfo(app.Target) { UseShellExecute = true })) { }
     }
 
-    // What the grid shows: group by group, the user's own order first, then alphabetical.
+    public const string Newest = "Newest";
+    const int NewestCount = 7; // one line
+
+    // What the grid shows: the newest apps, then group by group, the user's own order first, then alphabetical.
     public static List<AppEntry> Home(IEnumerable<AppEntry> apps, bool showHidden, Arrangement order)
     {
         var shown = apps.Where(a => !a.Shortcut && (showHidden || !a.Hidden)).ToList();
         foreach (var app in shown) app.Group = order.GroupOf(app);
-        return shown.OrderBy(a => Categories.Order(a.Group)).ThenBy(a => order.PlaceOf(a)).ToList();
+        var newest = shown.Where(a => a.Installed != DateTime.MinValue).OrderByDescending(a => a.Installed).Take(NewestCount).Select(a => a.Copy()).ToList();
+        foreach (var app in newest) app.Group = Newest;
+        return newest.Concat(shown.OrderBy(a => Categories.Order(a.Group)).ThenBy(a => order.PlaceOf(a))).ToList();
     }
 
     public static List<AppEntry> Search(IEnumerable<AppEntry> apps, string text, History history)
@@ -254,6 +305,17 @@ static class Apps
     {
         var both = new[] { new AppEntry { Name = "Game", Id = "1", Shortcut = true }, new AppEntry { Name = "Games", Id = "2" }, new AppEntry { Name = "Gamma", Id = "3" } };
         return Home(both, false, new Arrangement(null)).Count == 2 && string.Join("|", Search(both, "ga", new History(null)).Select(a => a.Name)) == "Games|Gamma|Game";
+    }
+
+    static bool NewestFirst()
+    {
+        var day = new DateTime(2026, 1, 1);
+        var apps = Enumerable.Range(0, 9).Select(i => new AppEntry { Name = "a" + i, Id = "a" + i, Category = "Work", Installed = day.AddDays(i) }).ToList();
+        apps.Add(new AppEntry { Name = "manual", Id = "m", Category = "Work", Installed = day.AddDays(20), Hidden = true });
+        apps.Add(new AppEntry { Name = "unknown", Id = "u", Category = "Work" });
+        var home = Home(apps, false, new Arrangement(null));
+        return string.Concat(home.Take(7).Select(a => a.Name)) == "a8a7a6a5a4a3a2" && home.Take(7).All(a => a.Group == Newest)
+            && home.Count == 17 && home.Skip(7).All(a => a.Group == "Work");
     }
 
     static bool Favorites()
@@ -326,7 +388,7 @@ static class Apps
             && find("code vis") == "Visual Studio Code"
             && find("vsc") == "Visual Studio Code"
             && find("zzz") == ""
-            && ShortcutsOnlyWhenTyping() && Favorites() && Settings.SelfTest() && Arrangement.SelfTest() && Categories.SelfTest() && GridSteps() && LoneTaps() && SpringSettles();
+            && ShortcutsOnlyWhenTyping() && NewestFirst() && Favorites() && Settings.SelfTest() && Arrangement.SelfTest() && Categories.SelfTest() && GridSteps() && LoneTaps() && SpringSettles();
     }
 }
 
@@ -363,26 +425,21 @@ static class Store
 
 class Settings
 {
-    public const string DefaultFont = "Segoe UI Variable Text, Segoe UI";
-    public static readonly string[] Sizes = { "Small", "Medium", "Big" };
+    public const double Smallest = 0.75, Largest = 1.5;
 
     readonly string file;
-    public string Size = "Medium", Font = ""; // no font: the default one
+    public double Scale = 1;
 
     public Settings(string file)
     {
         this.file = file;
+        double size;
         foreach (var line in Store.Read(file))
-        {
-            if (line.StartsWith("size=") && Sizes.Contains(line.Substring(5))) Size = line.Substring(5);
-            if (line.StartsWith("font=")) Font = line.Substring(5);
-        }
+            if (line.StartsWith("size=") && double.TryParse(line.Substring(5), NumberStyles.Float, CultureInfo.InvariantCulture, out size)
+                && size >= Smallest && size <= Largest) Scale = size;
     }
 
-    public double Scale { get { return Size == "Small" ? 0.85 : Size == "Big" ? 1.25 : 1; } }
-    // A font that has been removed falls back to the default.
-    public FontFamily Family { get { return new FontFamily(Font == "" ? DefaultFont : Font + ", " + DefaultFont); } }
-    public bool Save() { return Store.Write(file, new[] { "size=" + Size, "font=" + Font }); }
+    public bool Save() { return Store.Write(file, new[] { "size=" + Scale.ToString(CultureInfo.InvariantCulture) }); }
 
     public static bool SelfTest()
     {
@@ -390,13 +447,11 @@ class Settings
         try
         {
             var fresh = new Settings(file);
-            bool standard = fresh.Scale == 1 && fresh.Font == "";
-            fresh.Size = "Big";
-            fresh.Font = "Arial";
-            bool saved = fresh.Save();
-            var again = new Settings(file);
-            File.WriteAllText(file, "size=Huge\nnonsense");
-            return standard && saved && again.Scale == 1.25 && again.Font == "Arial" && new Settings(file).Scale == 1;
+            bool standard = fresh.Scale == 1;
+            fresh.Scale = 1.25;
+            bool saved = fresh.Save() && new Settings(file).Scale == 1.25;
+            File.WriteAllText(file, "size=40\nnonsense");
+            return standard && saved && new Settings(file).Scale == 1;
         }
         finally { File.Delete(file); }
     }
@@ -762,6 +817,7 @@ class Picker : Window
     // Sizes from the original design. The see-through margin leaves room for the bounce and the shadow.
     const double PanelWidth = 620, FullHeight = 560, BarHeight = 60, RowHeight = 56, ListEdge = 4, StatusHeight = 32;
     const double MarginSide = 60, MarginTop = 30, MarginBottom = 100;
+    double marginSide = MarginSide, marginTop = MarginTop; // wider while the size is being changed
     const double PourDelay = 0.17;
 
     readonly TextBox search;
@@ -777,7 +833,10 @@ class Picker : Window
     string dropGroup;     // null: letting go here changes nothing
     int dropIndex, waitingChip;
     double waited;
-    SettingsWindow settingsWindow;
+    readonly Slider sizer;
+    readonly FrameworkElement sizeRow;
+    readonly TextBlock sizeText;
+    bool sizing;
     readonly ListBox rows, tiles, chips;
     readonly Droplet[] droplets;
     readonly TextBlock status, hint;
@@ -825,12 +884,8 @@ class Picker : Window
         status = (TextBlock)content.FindName("Status");
         hint = (TextBlock)content.FindName("Hint");
         content.Width = PanelWidth;
-        Canvas.SetLeft(content, MarginSide);
-        Canvas.SetTop(content, MarginTop);
 
-        glass.Width = PanelWidth + 2 * MarginSide;
-        glass.Height = FullHeight + MarginTop + MarginBottom;
-        if (RenderCapability.IsPixelShaderVersionSupported(3, 0)) effect = new GlassEffect(new Size(glass.Width, glass.Height));
+        if (RenderCapability.IsPixelShaderVersionSupported(3, 0)) effect = new GlassEffect();
         var clipped = new Canvas { Clip = shape };
         clipped.Children.Add(content);
         var root = new Grid { LayoutTransform = zoom };
@@ -846,7 +901,13 @@ class Picker : Window
         ghost = (Image)content.FindName("Ghost");
         ((Button)content.FindName("SaveOrder")).Click += delegate { SaveOrder(); };
         ((Button)content.FindName("DropOrder")).Click += delegate { ForgetOrder(); };
-        ((Button)content.FindName("Gear")).Click += delegate { ShowSettings(); };
+        ((Button)content.FindName("Gear")).Click += delegate { if (sizing) StopSizing(); else ShowSettings(); };
+        ((Button)content.FindName("SizeDone")).Click += delegate { StopSizing(); };
+        sizeRow = (FrameworkElement)content.FindName("SizeRow");
+        sizeText = (TextBlock)content.FindName("SizeText");
+        sizer = (Slider)content.FindName("Sizer");
+        sizer.Minimum = Settings.Smallest;
+        sizer.ValueChanged += delegate { if (sizing) UseSize(sizer.Value); };
         search.TextChanged += delegate { typed = true; Refilter(null); };
         // A list that holds the mouse scrolls by itself, so the area around it holds it instead.
         home.PreviewMouseMove += (s, e) =>
@@ -957,6 +1018,7 @@ class Picker : Window
     {
         if (!open) return;
         StopDrag();
+        StopSizing();
         open = false;
         StartMoving();
     }
@@ -966,18 +1028,24 @@ class Picker : Window
     {
         var toUnits = HwndSource.FromHwnd(handle).CompositionTarget.TransformFromDevice;
         var area = Forms.Screen.FromPoint(Forms.Cursor.Position).WorkingArea;
-        // Never larger than the screen minus 24.
-        double scale = Math.Min(settings.Scale, Math.Min((area.Width * toUnits.M11 - 24) / PanelWidth, (area.Height * toUnits.M22 - 24) / FullHeight));
-        zoom.ScaleX = zoom.ScaleY = scale;
-        Width = glass.Width * scale;
-        Height = glass.Height * scale;
+        // Never larger than the screen minus 24. While the size is being changed, the window has room for the largest.
+        double most = Math.Min((area.Width * toUnits.M11 - 24) / PanelWidth, (area.Height * toUnits.M22 - 24) / FullHeight);
+        double scale = Math.Min(settings.Scale, most), room = sizing ? Math.Min(Settings.Largest, most) : scale;
+        sizer.Maximum = Math.Max(Settings.Smallest, Math.Min(Settings.Largest, most));
+        Width = (PanelWidth + 2 * MarginSide) * room;
+        Height = (FullHeight + MarginTop + MarginBottom) * room;
         Left = (area.Left + area.Width / 2.0) * toUnits.M11 - Width / 2;
-        Top = (area.Top + area.Height / 2.0) * toUnits.M22 - (FullHeight / 2 + MarginTop) * scale;
-        System.Windows.Documents.TextElement.SetFontFamily(content, settings.Family);
+        Top = (area.Top + area.Height / 2.0) * toUnits.M22 - (FullHeight / 2 + MarginTop) * room;
+        Zoom(scale, room);
 
         bool contrast = SystemParameters.HighContrast;
         bool light = WindowsSetting("AppsUseLightTheme");
-        Color tint = UseColors(content.Resources);
+        Color tint = light ? Color.FromRgb(247, 251, 255) : Color.FromRgb(13, 23, 33);
+        content.Resources["Text"] = contrast ? SystemColors.WindowTextBrush
+            : new SolidColorBrush(light ? Color.FromRgb(13, 29, 38) : Colors.White);
+        content.Resources["Drop"] = new SolidColorBrush(Color.FromArgb((byte)(light ? 120 : 30), 255, 255, 255));
+        content.Resources["DropRim"] = contrast ? SystemColors.HighlightBrush
+            : new SolidColorBrush(light ? Color.FromArgb(60, 13, 29, 38) : Color.FromArgb(70, 255, 255, 255));
 
         if (effect == null || contrast || !WindowsSetting("EnableTransparency"))
         {
@@ -993,32 +1061,71 @@ class Picker : Window
         glass.Effect = effect;
     }
 
-    // Sets the colours of Windows' light, dark or contrast mode, and returns the one behind the text.
-    public static Color UseColors(ResourceDictionary resources)
+    // Fits the panel into a window made for a panel of the size "room", around the same middle.
+    void Zoom(double scale, double room)
     {
-        bool contrast = SystemParameters.HighContrast;
-        bool light = WindowsSetting("AppsUseLightTheme");
-        resources["Text"] = contrast ? SystemColors.WindowTextBrush
-            : new SolidColorBrush(light ? Color.FromRgb(13, 29, 38) : Colors.White);
-        resources["Drop"] = new SolidColorBrush(Color.FromArgb((byte)(light ? 120 : 30), 255, 255, 255));
-        resources["DropRim"] = contrast ? SystemColors.HighlightBrush
-            : new SolidColorBrush(light ? Color.FromArgb(60, 13, 29, 38) : Color.FromArgb(70, 255, 255, 255));
-        return contrast ? SystemColors.WindowColor : light ? Color.FromRgb(247, 251, 255) : Color.FromRgb(13, 23, 33);
+        zoom.ScaleX = zoom.ScaleY = scale;
+        glass.Width = (PanelWidth + 2 * MarginSide) * room / scale;
+        glass.Height = (FullHeight + MarginTop + MarginBottom) * room / scale;
+        marginSide = (glass.Width - PanelWidth) / 2;
+        marginTop = (FullHeight / 2 + MarginTop) * room / scale - FullHeight / 2;
+        if (effect != null) effect.SetValue(GlassEffect.SizeProperty, new Point4D(glass.Width, glass.Height, 0, 0));
+        Canvas.SetLeft(content, marginSide);
+        Canvas.SetTop(content, marginTop);
     }
 
+    void UseSize(double scale)
+    {
+        settings.Scale = scale;
+        sizeText.Text = Math.Round(scale * 100) + "%";
+        Zoom(scale, Width / (PanelWidth + 2 * MarginSide));
+        JumpOpen();
+    }
+
+    void JumpOpen()
+    {
+        left.Target = marginSide;
+        right.Target = marginSide + PanelWidth;
+        top.Target = marginTop;
+        bottom.Target = marginTop + height;
+        left.Jump(); right.Jump(); top.Jump(); bottom.Jump();
+        Draw();
+        StartMoving();
+    }
+
+    // The slider takes the place of the category row, and the grid below it shows the size at once.
     public void ShowSettings()
     {
-        HidePicker();
-        if (settingsWindow == null)
-        {
-            settingsWindow = new SettingsWindow(settings, (Style)content.Resources[typeof(ScrollBar)]);
-            settingsWindow.Closed += delegate { settingsWindow = null; };
-            settingsWindow.Show();
-        }
-        settingsWindow.Activate();
+        if (!open) ShowPicker();
+        search.Clear();
+        StopDrag();
+        // Off the screen for a moment, so the glass gets a picture as large as the largest size without the picker in it.
+        open = false;
+        Hide();
+        DwmFlush();
+        sizing = open = true;
+        PrepareLook();
+        sizer.Value = settings.Scale;
+        UseSize(sizer.Value);
+        sizeRow.Visibility = Visibility.Visible;
+        chips.Visibility = Visibility.Hidden;
+        sinceOpen = PourDelay;
+        Show();
+        Activate();
+        search.Focus();
     }
 
-    public static bool WindowsSetting(string name)
+    void StopSizing()
+    {
+        if (!sizing) return;
+        sizing = false;
+        sizeRow.Visibility = Visibility.Hidden;
+        chips.Visibility = Visibility.Visible;
+        StartMoving();
+        if (!settings.Save()) status.Text = "Could not save the size. It counts until cupid-evo stops.";
+    }
+
+    static bool WindowsSetting(string name)
     {
         return !0.Equals(Microsoft.Win32.Registry.GetValue(
             @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", name, 1));
@@ -1041,9 +1148,9 @@ class Picker : Window
 
     void AimAtBar()
     {
-        left.Target = MarginSide + PanelWidth / 2 - 40;
-        right.Target = MarginSide + PanelWidth / 2 + 40;
-        top.Target = bottom.Target = MarginTop + BarHeight / 2;
+        left.Target = marginSide + PanelWidth / 2 - 40;
+        right.Target = marginSide + PanelWidth / 2 + 40;
+        top.Target = bottom.Target = marginTop + BarHeight / 2;
     }
 
     void StartMoving()
@@ -1071,10 +1178,10 @@ class Picker : Window
         // Opening: a small bar widens to the search bar, then the rest pours down.
         if (open)
         {
-            left.Target = MarginSide;
-            right.Target = MarginSide + PanelWidth;
-            top.Target = MarginTop;
-            bottom.Target = MarginTop + (sinceOpen < PourDelay ? BarHeight : height);
+            left.Target = marginSide;
+            right.Target = marginSide + PanelWidth;
+            top.Target = marginTop;
+            bottom.Target = marginTop + (sinceOpen < PourDelay ? BarHeight : height);
         }
         else AimAtBar();
 
@@ -1086,7 +1193,7 @@ class Picker : Window
         if (!SystemParameters.ClientAreaAnimation)
         {
             sinceOpen = PourDelay;
-            if (open) bottom.Target = MarginTop + height;
+            if (open) bottom.Target = marginTop + height;
             left.Jump(); right.Jump(); top.Jump(); bottom.Jump();
         }
         if (dragging) DragStep(seconds);
@@ -1186,6 +1293,7 @@ class Picker : Window
             waitingChip = index;
             if (index < 0) return;
             dropGroup = ((dynamic)chip.Content).Name;
+            if (dropGroup == Apps.Newest) dropGroup = null;
             dropIndex = int.MaxValue;
             if (waited > wait && index < groups.Count && pinned != index) GoToGroup(index);
             return;
@@ -1215,6 +1323,7 @@ class Picker : Window
             dropIndex = groups[group].ItemCount;
             tile = (ListBoxItem)tiles.ItemContainerGenerator.ContainerFromItem(groups[group].Items.Last());
         }
+        if ((string)groups[group].Name == Apps.Newest) return; // sorts itself
         dropGroup = (string)groups[group].Name;
         var side = tile.TranslatePoint(new Point(after ? tile.ActualWidth : 0, 10), content);
         double top = tiles.TranslatePoint(new Point(), content).Y;
@@ -1228,7 +1337,7 @@ class Picker : Window
     void FinishDrag()
     {
         DragStep(0);
-        var app = grabbed;
+        var app = tiles.Items.Cast<AppEntry>().Last(a => a.Id == grabbed.Id && a.Name == grabbed.Name); // not its copy among the newest
         string to = dropGroup;
         bool onChip = dropIndex == int.MaxValue;
         StopDrag();
@@ -1392,6 +1501,7 @@ class Picker : Window
     {
         StopDrag();
         bool typing = search.Text.Trim() != "";
+        if (typing) StopSizing();
         var found = typing ? Apps.Search(apps, search.Text, history) : new List<AppEntry>();
         var shown = found.Where(a => showHidden || !a.Hidden).ToList();
         hiddenMatches = found.Count - shown.Count;
@@ -1401,7 +1511,7 @@ class Picker : Window
         rows.Visibility = typing ? Visibility.Visible : Visibility.Hidden;
         home.Visibility = typing ? Visibility.Hidden : Visibility.Visible;
         pinned = -1;
-        Select(keep == null ? 0 : Math.Max(0, list.Items.Cast<AppEntry>().ToList().FindIndex(a => a.Id == keep.Id && a.Name == keep.Name)));
+        Select(keep == null ? 0 : Math.Max(0, list.Items.Cast<AppEntry>().ToList().FindIndex(a => a.Id == keep.Id && a.Name == keep.Name && a.Group == keep.Group)));
         hint.Visibility = search.Text == "" ? Visibility.Visible : Visibility.Hidden;
         height = typing ? Math.Min(FullHeight, BarHeight + RowHeight * shown.Count + ListEdge + StatusHeight) : FullHeight;
         content.Height = height;
@@ -1409,11 +1519,13 @@ class Picker : Window
         StartMoving();
     }
 
+    int Counted() { return list.Items.Cast<AppEntry>().Count(a => a.Group != Apps.Newest || list == rows); }
+
     void ShowStatus()
     {
         ask.Visibility = unsaved ? Visibility.Visible : Visibility.Hidden;
         if (unsaved) { status.Text = "Save the new order?"; return; }
-        status.Text = message ?? (list.Items.Count == 0 ? "No app matches" : list.Items.Count + (list.Items.Count == 1 ? " app" : " apps")) +
+        status.Text = message ?? (list.Items.Count == 0 ? "No app matches" : Counted() + (Counted() == 1 ? " app" : " apps")) +
             (hiddenMatches > 0 ? ", " + hiddenMatches + " hidden. " : ". ") +
             "cupid-evo is running: " + shownBy + " shows it, Enter opens, Esc hides.";
     }
@@ -1457,6 +1569,8 @@ class Picker : Window
     void OnKey(object sender, KeyEventArgs e)
     {
         if (dragging) { if (e.Key == Key.Escape) StopDrag(); }
+        else if (sizing && (e.Key == Key.Escape || e.Key == Key.Enter)) StopSizing();
+        else if (sizing && (e.Key == Key.Left || e.Key == Key.Right)) sizer.Value += e.Key == Key.Left ? -0.05 : 0.05;
         else if (e.Key == Key.Escape) HidePicker();
         else if (e.Key == Key.S && Keyboard.Modifiers == ModifierKeys.Control) SaveOrder();
         else if (e.Key == Key.OemComma && Keyboard.Modifiers == ModifierKeys.Control) ShowSettings();
@@ -1483,73 +1597,6 @@ class Picker : Window
         {
             status.Text = "Could not open " + app.Label + ": " + e.Message;
         }
-    }
-}
-
-class SettingsWindow : Window
-{
-    const string Default = "Default";
-
-    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
-
-    public SettingsWindow(Settings settings, Style scrollBar)
-    {
-        Title = "cupid-evo settings";
-        Width = 440;
-        SizeToContent = SizeToContent.Height;
-        ResizeMode = ResizeMode.CanMinimize;
-        WindowStartupLocation = WindowStartupLocation.CenterScreen;
-
-        StackPanel content;
-        using (var xaml = Assembly.GetExecutingAssembly().GetManifestResourceStream("settings.xaml"))
-            content = (StackPanel)XamlReader.Load(xaml);
-        Background = new SolidColorBrush(Picker.UseColors(content.Resources));
-        content.Resources[typeof(ScrollBar)] = scrollBar;
-        FontFamily = settings.Family;
-        Content = content;
-
-        var sizes = (Panel)content.FindName("Sizes");
-        foreach (var size in Settings.Sizes)
-        {
-            string chosen = size;
-            var choice = new RadioButton { Content = size, IsChecked = size == settings.Size };
-            choice.Checked += delegate { settings.Size = chosen; Save(settings); };
-            sizes.Children.Add(choice);
-        }
-
-        var fonts = (ListBox)content.FindName("Fonts");
-        fonts.ItemsSource = new[] { Default }.Concat(Fonts.SystemFontFamilies.Where(HasLetters).Select(f => f.Source)
-            .OrderBy(f => f, StringComparer.CurrentCultureIgnoreCase)).ToList();
-        fonts.SelectedItem = settings.Font == "" ? Default : settings.Font;
-        Loaded += delegate { if (fonts.SelectedItem != null) fonts.ScrollIntoView(fonts.SelectedItem); };
-        fonts.SelectionChanged += delegate
-        {
-            var font = fonts.SelectedItem as string;
-            if (font == null) return;
-            settings.Font = font == Default ? "" : font;
-            FontFamily = settings.Family;
-            Save(settings);
-        };
-        PreviewKeyDown += (s, e) => { if (e.Key == Key.Escape) Close(); };
-        SourceInitialized += delegate
-        {
-            const int darkTitleBar = 20;
-            int dark = Picker.WindowsSetting("AppsUseLightTheme") ? 0 : 1;
-            DwmSetWindowAttribute(new WindowInteropHelper(this).Handle, darkTitleBar, ref dark, 4);
-        };
-    }
-
-    // Leaves out symbol fonts, which would make every name unreadable.
-    static bool HasLetters(FontFamily family)
-    {
-        GlyphTypeface glyphs;
-        return new Typeface(family, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal).TryGetGlyphTypeface(out glyphs)
-            && !glyphs.Symbol && "Aaz".All(c => glyphs.CharacterToGlyphMap.ContainsKey(c));
-    }
-
-    static void Save(Settings settings)
-    {
-        if (!settings.Save()) MessageBox.Show("Could not save the settings. They count until cupid-evo stops.", "cupid-evo");
     }
 }
 
@@ -1640,7 +1687,7 @@ static class Program
                 tray.ContextMenu = new Forms.ContextMenu(new[]
                 {
                     new Forms.MenuItem("Show apps", delegate { picker.ShowPicker(); }),
-                    new Forms.MenuItem("Settings...", delegate { picker.ShowSettings(); }),
+                    new Forms.MenuItem("Size...", delegate { picker.ShowSettings(); }),
                     useKey,
                     showHidden,
                     startUp,

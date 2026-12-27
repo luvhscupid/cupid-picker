@@ -11,9 +11,11 @@ To quit, right-click the cupid-evo icon in the tray (it may be behind the `^` ar
 
 To start it with Windows, tick "Start with Windows" in the tray menu; untick it to stop that. It then starts quietly, without showing the apps. If you move the folder, start cupid-evo there once and tick it again.
 
-## Settings
-Click the gear next to the search box, press Ctrl+comma, or choose "Settings..." in the tray menu. Pick a size (small, medium or big; the whole picker scales, never past the edge of the screen) and a font. Symbol fonts are left out.
-The choice is kept in `%LOCALAPPDATA%\cupid-evo\settings.txt`.
+## Size
+Click the gear next to the search box, press Ctrl+comma, or choose "Size..." in the tray menu. A slider takes the place of the categories; drag it, or use the left and right arrows, and everything resizes at once, never past the edge of the screen. Done, Enter or Esc keeps the size, in `%LOCALAPPDATA%\cupid-evo\settings.txt`.
+
+## Newest
+The first line of the grid shows the seven apps installed last. They are in their own groups too, and an app that is only updated doesn't come back here. You can drag an app out of this line into a group, but not into it.
 
 ## Your own order
 Drag an app to another place in the grid, or into another group. A line shows where it lands. Hold it over a category at the top to go there, or drop it on the category to put it last; empty categories appear at the end of that row while you drag. Esc stops a drag.

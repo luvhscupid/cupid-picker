@@ -127,7 +127,7 @@
       </Setter>
     </Style>
     <Style TargetType="Slider">
-      <Setter Property="Height" Value="44"/>
+      <Setter Property="Height" Value="38"/>
       <Setter Property="SmallChange" Value="5"/>
       <Setter Property="LargeChange" Value="10"/>
       <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
@@ -142,7 +142,7 @@
                 <Track.Thumb>
                   <Thumb Focusable="False">
                     <Thumb.Template>
-                      <ControlTemplate TargetType="Thumb"><Ellipse Width="26" Height="26" Fill="{DynamicResource Text}"/></ControlTemplate>
+                      <ControlTemplate TargetType="Thumb"><Ellipse Width="22" Height="22" Fill="{DynamicResource Text}"/></ControlTemplate>
                     </Thumb.Template>
                   </Thumb>
                 </Track.Thumb>
@@ -237,35 +237,35 @@
   </DockPanel>
   <Border x:Name="Cover" Grid.Row="1" Grid.RowSpan="2" Panel.ZIndex="2" Background="Transparent" Visibility="Hidden"/>
   <!-- RenderTransformOrigin is the middle of the gear, so the panel grows out of it. -->
-  <Border x:Name="Settings" Grid.Row="1" Grid.RowSpan="2" Panel.ZIndex="3" Width="350" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,0,14,0" Padding="20,8,20,14"
-          CornerRadius="24" Background="{DynamicResource Sheet}" BorderBrush="{DynamicResource DropRim}" BorderThickness="1"
-          RenderTransformOrigin="0.937,-0.13" Opacity="0" Visibility="Hidden" KeyboardNavigation.TabNavigation="Cycle">
+  <Border x:Name="Settings" Grid.Row="1" Grid.RowSpan="2" Panel.ZIndex="3" Width="304" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,0,14,0" Padding="18,7,18,12"
+          CornerRadius="21" Background="{DynamicResource Sheet}" BorderBrush="{DynamicResource DropRim}" BorderThickness="1"
+          RenderTransformOrigin="0.928,-0.148" Opacity="0" Visibility="Hidden" KeyboardNavigation.TabNavigation="Cycle">
     <Border.RenderTransform><ScaleTransform x:Name="SettingsScale" ScaleX="0" ScaleY="0"/></Border.RenderTransform>
     <StackPanel>
       <DockPanel>
-        <TextBlock Text="Grid size" FontSize="15" Width="96" VerticalAlignment="Center"/>
-        <TextBlock x:Name="SizeText" DockPanel.Dock="Right" FontSize="15" Width="52" TextAlignment="Right" VerticalAlignment="Center"/>
+        <TextBlock Text="Grid size" FontSize="14" Width="90" VerticalAlignment="Center"/>
+        <TextBlock x:Name="SizeText" DockPanel.Dock="Right" FontSize="14" Width="46" TextAlignment="Right" VerticalAlignment="Center"/>
         <Slider x:Name="Size" Minimum="70" Maximum="170" AutomationProperties.Name="Grid size"/>
       </DockPanel>
       <DockPanel>
-        <TextBlock Text="Smoothness" FontSize="15" Width="96" VerticalAlignment="Center"/>
-        <TextBlock x:Name="SmoothText" DockPanel.Dock="Right" FontSize="15" Width="52" TextAlignment="Right" VerticalAlignment="Center"/>
+        <TextBlock Text="Smoothness" FontSize="14" Width="90" VerticalAlignment="Center"/>
+        <TextBlock x:Name="SmoothText" DockPanel.Dock="Right" FontSize="14" Width="46" TextAlignment="Right" VerticalAlignment="Center"/>
         <Slider x:Name="Smooth" Minimum="0" Maximum="100" AutomationProperties.Name="Smoothness"/>
       </DockPanel>
       <DockPanel>
-        <TextBlock Text="Speed" FontSize="15" Width="96" VerticalAlignment="Center"/>
-        <TextBlock x:Name="SpeedText" DockPanel.Dock="Right" FontSize="15" Width="52" TextAlignment="Right" VerticalAlignment="Center"/>
+        <TextBlock Text="Speed" FontSize="14" Width="90" VerticalAlignment="Center"/>
+        <TextBlock x:Name="SpeedText" DockPanel.Dock="Right" FontSize="14" Width="46" TextAlignment="Right" VerticalAlignment="Center"/>
         <Slider x:Name="Speed" Minimum="50" Maximum="200" AutomationProperties.Name="Speed"/>
       </DockPanel>
       <DockPanel>
-        <TextBlock Text="See-through" FontSize="15" Width="96" VerticalAlignment="Center"/>
-        <TextBlock x:Name="ClearText" DockPanel.Dock="Right" FontSize="15" Width="52" TextAlignment="Right" VerticalAlignment="Center"/>
+        <TextBlock Text="See-through" FontSize="14" Width="90" VerticalAlignment="Center"/>
+        <TextBlock x:Name="ClearText" DockPanel.Dock="Right" FontSize="14" Width="46" TextAlignment="Right" VerticalAlignment="Center"/>
         <Slider x:Name="Clear" Minimum="0" Maximum="60" AutomationProperties.Name="See-through"/>
       </DockPanel>
-      <DockPanel LastChildFill="False" Margin="0,8,0,0">
-        <Button x:Name="ResetSettings" Content="Reset" Style="{StaticResource Pill}" Focusable="True" Margin="0" ToolTip="Back to the standard settings"/>
-        <Button x:Name="ApplySettings" Content="Apply" Style="{StaticResource Pill}" Focusable="True" DockPanel.Dock="Right" TabIndex="2"/>
-        <Button x:Name="CancelSettings" Content="Cancel" Style="{StaticResource Pill}" Focusable="True" DockPanel.Dock="Right" TabIndex="1"/>
+      <DockPanel LastChildFill="False" Margin="0,6,0,0">
+        <Button x:Name="ResetSettings" Content="Reset" FontSize="12" Style="{StaticResource Pill}" Focusable="True" Margin="0" ToolTip="Back to the standard settings"/>
+        <Button x:Name="ApplySettings" Content="Apply" FontSize="12" Style="{StaticResource Pill}" Focusable="True" DockPanel.Dock="Right" TabIndex="2"/>
+        <Button x:Name="CancelSettings" Content="Cancel" FontSize="12" Style="{StaticResource Pill}" Focusable="True" DockPanel.Dock="Right" TabIndex="1"/>
       </DockPanel>
     </StackPanel>
   </Border>

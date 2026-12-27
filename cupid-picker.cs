@@ -1,4 +1,4 @@
-// cupid-evo: a tap on the Windows key (or Ctrl+Alt+P) shows every installed app in a grid by category. Typing lists the matches, Enter opens, Esc hides.
+// cupid-picker: a tap on the Windows key (or Ctrl+Alt+P) shows every installed app in a grid by category. Typing lists the matches, Enter opens, Esc hides.
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -25,7 +25,7 @@ using System.Windows.Threading;
 using Microsoft.Win32;
 using Forms = System.Windows.Forms;
 
-[assembly: AssemblyVersion("1.0.1")] // shown at the bottom right, and in the details of the .exe
+[assembly: AssemblyVersion("1.0.2")] // shown at the bottom right, and in the details of the .exe
 
 class AppEntry : INotifyPropertyChanged
 {
@@ -368,7 +368,7 @@ static class Apps
 
     static bool Favorites()
     {
-        string file = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "cupid-evo-test-" + Guid.NewGuid().ToString("N") + ".txt");
+        string file = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "cupid-picker-test-" + Guid.NewGuid().ToString("N") + ".txt");
         try
         {
             var apps = new[] { "Calculator", "Calendar", "Google Chrome", "Synchro" }.Select(n => new AppEntry { Name = n, Id = n }).ToList();
@@ -437,11 +437,11 @@ static class Apps
             && find("code vis") == "Visual Studio Code"
             && find("vsc") == "Visual Studio Code"
             && find("zzz") == ""
-            && ShortcutsOnlyWhenTyping() && NewestFirst() && Favorites() && Settings.SelfTest() && Arrangement.SelfTest() && Pins.SelfTest() && ShellMenu.SelfTest() && Categories.SelfTest() && GridSteps() && LoneTaps() && SpringSettles();
+            && ShortcutsOnlyWhenTyping() && NewestFirst() && Favorites() && Store.SelfTest() && Settings.SelfTest() && Arrangement.SelfTest() && Pins.SelfTest() && ShellMenu.SelfTest() && Categories.SelfTest() && GridSteps() && LoneTaps() && SpringSettles();
     }
 }
 
-// The small text files cupid-evo keeps. Without them it still works, so trouble with a file never stops it.
+// The small text files cupid-picker keeps. Without them it still works, so trouble with a file never stops it.
 static class Store
 {
     public static string[] Read(string file)
@@ -467,6 +467,38 @@ static class Store
     {
         try { File.Copy(file, file + ".bad", true); }
         catch (Exception e) { if (!IsFileTrouble(e)) throw; }
+    }
+
+    // The folder to use. Up to 1.0.1 the program was called cupid-evo: its files are copied once, and left where they were.
+    public static string Folder(string folder, string old)
+    {
+        if (Directory.Exists(folder) || !Directory.Exists(old)) return folder;
+        try
+        {
+            // Under another name first, so a crash can't leave half the files.
+            string half = folder + ".new";
+            Directory.CreateDirectory(half);
+            foreach (var file in Directory.GetFiles(old)) File.Copy(file, System.IO.Path.Combine(half, System.IO.Path.GetFileName(file)), true);
+            Directory.Move(half, folder);
+            return folder;
+        }
+        catch (Exception e) { if (!IsFileTrouble(e)) throw; return old; }
+    }
+
+    public static bool SelfTest()
+    {
+        string root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "cupid-picker-test-" + Guid.NewGuid().ToString("N"));
+        string old = root + "\\old", folder = root + "\\new";
+        try
+        {
+            bool fresh = Folder(folder, old) == folder && !Directory.Exists(folder);
+            Directory.CreateDirectory(old);
+            File.WriteAllText(old + "\\pins.txt", "a");
+            bool copied = Folder(folder, old) == folder && File.ReadAllText(folder + "\\pins.txt") == "a" && File.Exists(old + "\\pins.txt");
+            File.WriteAllText(folder + "\\pins.txt", "b");
+            return fresh && copied && Folder(folder, old) == folder && File.ReadAllText(folder + "\\pins.txt") == "b";
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
 
     static bool IsFileTrouble(Exception e) { return e is IOException || e is UnauthorizedAccessException; }
@@ -511,7 +543,7 @@ class Settings
 
     public static bool SelfTest()
     {
-        string file = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "cupid-evo-test-" + Guid.NewGuid().ToString("N") + ".txt");
+        string file = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "cupid-picker-test-" + Guid.NewGuid().ToString("N") + ".txt");
         try
         {
             var fresh = new Settings(file);
@@ -634,7 +666,7 @@ class ShellMenu
         catch (EntryPointNotFoundException) { }
     }
 
-    public const string Pin = "cupid-evo pin", Properties = "properties";
+    public const string Pin = "cupid-picker pin", Properties = "properties";
     const int PinId = 1, PropertiesId = 2, First = 10, Last = 0x7FFF;
     const uint ByPosition = 0x400;
     const int Separator = 0x800;
@@ -662,7 +694,7 @@ class ShellMenu
             InsertMenu(menu, -1, ByPosition | (uint)Separator, IntPtr.Zero, null);
             InsertMenu(menu, -1, ByPosition, (IntPtr)PropertiesId, "P&roperties");
         }
-        InsertMenu(menu, PlaceForPin(), ByPosition, (IntPtr)PinId, pinned ? "Unpin from cupid-evo" : "Pin to cupid-evo");
+        InsertMenu(menu, PlaceForPin(), ByPosition, (IntPtr)PinId, pinned ? "Unpin from cupid-picker" : "Pin to cupid-picker");
         DressUp(pinned);
     }
 
@@ -803,7 +835,7 @@ class Pins
 
     public Pins(string file) { this.file = file; Ids = Store.Read(file).Where(id => id != "").Distinct().ToList(); }
 
-    // False when it could not be saved; it counts until cupid-evo stops.
+    // False when it could not be saved; it counts until cupid-picker stops.
     public bool Toggle(string id)
     {
         if (!Ids.Remove(id)) Ids.Add(id);
@@ -812,7 +844,7 @@ class Pins
 
     public static bool SelfTest()
     {
-        string file = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "cupid-evo-test-" + Guid.NewGuid().ToString("N") + ".txt");
+        string file = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "cupid-picker-test-" + Guid.NewGuid().ToString("N") + ".txt");
         try
         {
             var apps = "abc".Select(c => new AppEntry { Name = c.ToString(), Id = c.ToString(), Category = "Work" }).ToList();
@@ -871,7 +903,7 @@ class Arrangement
 
     public static bool SelfTest()
     {
-        string file = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "cupid-evo-test-" + Guid.NewGuid().ToString("N") + ".txt");
+        string file = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "cupid-picker-test-" + Guid.NewGuid().ToString("N") + ".txt");
         try
         {
             var apps = "abcd".Select(c => new AppEntry { Name = c.ToString(), Id = c.ToString(), Category = c == 'd' ? "Games" : "Work" }).ToList();
@@ -1280,7 +1312,7 @@ class Picker : Window
         this.history = history;
         this.settingsFile = settingsFile;
         settings = new Settings(settingsFile);
-        Title = "cupid-evo";
+        Title = "cupid-picker";
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
         AllowsTransparency = true;
@@ -1615,7 +1647,7 @@ class Picker : Window
             foreach (var droplet in droplets) droplet.Shift(corner - new Point(PanelLeft, PanelTop));
             SlideTiles(before, null);
         }
-        if (!saved) status.Text = "Could not save the size. It counts until cupid-evo stops.";
+        if (!saved) status.Text = "Could not save the size. It counts until cupid-picker stops.";
         StartMoving();
     }
 
@@ -1667,7 +1699,7 @@ class Picker : Window
     {
         bool saved = settings.Save();
         CloseSettings();
-        if (!saved) status.Text = "Could not save the settings. They count until cupid-evo stops.";
+        if (!saved) status.Text = "Could not save the settings. They count until cupid-picker stops.";
     }
 
     void CancelSettings()
@@ -2072,7 +2104,7 @@ class Picker : Window
             // Everything moved by the line that came or went at the top. At the very top it stays there, so the pin is seen.
             if (offset > 0) viewer.ScrollToVerticalOffset(Math.Max(0, offset + viewer.ExtentHeight - extent));
         }
-        if (!unsaved || !saved) status.Text = !saved ? "Could not save the pins. They count until cupid-evo stops."
+        if (!unsaved || !saved) status.Text = !saved ? "Could not save the pins. They count until cupid-picker stops."
             : app.Label + (pinned ? " is pinned." : " is no longer pinned.");
     }
 
@@ -2297,7 +2329,7 @@ class Picker : Window
         }
         status.Text = message ?? (list.Items.Count == 0 ? "No app matches" : Counted() + (Counted() == 1 ? " app" : " apps")) +
             (hiddenMatches > 0 ? ", " + hiddenMatches + " hidden. " : ". ") +
-            "cupid-evo is running: " + shownBy + " shows it, right-click for more, Esc hides.";
+            "cupid-picker is running: " + shownBy + " shows it, right-click for more, Esc hides.";
     }
 
     void Select(int index)
@@ -2383,7 +2415,7 @@ class Picker : Window
 static class StartWithWindows
 {
     public const string Quietly = "--startup";
-    const string Name = "cupid-evo";
+    const string Name = "cupid-picker";
     const string Run = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run";
     const string Switches = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 
@@ -2401,15 +2433,31 @@ static class StartWithWindows
         set
         {
             if (value) Registry.SetValue(Run, Name, Command);
-            else Forget(Run);
-            Forget(Switches);
+            else Forget(Run, Name);
+            Forget(Switches, Name);
         }
     }
 
-    static void Forget(string key)
+    // Up to 1.0.1 the program was called cupid-evo. Its entry for this folder becomes ours, so only one copy starts.
+    public static void TakeOver()
+    {
+        const string old = "cupid-evo";
+        string command = "\"" + System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, old + ".exe") + "\" " + Quietly;
+        try
+        {
+            if (!command.Equals(Registry.GetValue(Run, old, null) as string, StringComparison.OrdinalIgnoreCase)) return;
+            var off = Registry.GetValue(Switches, old, null) as byte[];
+            if (off == null || off.Length == 0 || off[0] % 2 == 0) Enabled = true;
+            Forget(Run, old);
+            Forget(Switches, old);
+        }
+        catch (Exception e) { if (!(e is IOException || e is UnauthorizedAccessException || e is System.Security.SecurityException)) throw; }
+    }
+
+    static void Forget(string key, string name)
     {
         using (var open = Registry.CurrentUser.OpenSubKey(key.Substring(key.IndexOf('\\') + 1), true))
-            if (open != null) open.DeleteValue(Name, false);
+            if (open != null) open.DeleteValue(name, false);
     }
 }
 
@@ -2424,7 +2472,7 @@ static class Program
 
         bool quiet = args.Contains(StartWithWindows.Quietly);
         bool first;
-        using (var showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, "Local\\cupid-evo-show", out first))
+        using (var showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, "Local\\cupid-picker-show", out first))
         {
             if (!first)
             {
@@ -2438,21 +2486,23 @@ static class Program
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             // --data <folder> keeps the launches, settings and order elsewhere, for testing.
             int other = Array.IndexOf(args, "--data") + 1;
-            string data = other > 0 && other < args.Length ? args[other] : System.IO.Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "cupid-evo");
+            bool elsewhere = other > 0 && other < args.Length;
+            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            string data = elsewhere ? args[other] : Store.Folder(System.IO.Path.Combine(local, "cupid-picker"), System.IO.Path.Combine(local, "cupid-evo"));
             var picker = new Picker(new History(System.IO.Path.Combine(data, "launches.txt")), System.IO.Path.Combine(data, "settings.txt"),
                 System.IO.Path.Combine(data, "order.txt"), System.IO.Path.Combine(data, "pins.txt"));
             if (!picker.TakeShortcut())
             {
-                MessageBox.Show("Ctrl+Alt+P is already used by another program, so cupid-evo can't start.", "cupid-evo");
+                MessageBox.Show("Ctrl+Alt+P is already used by another program, so cupid-picker can't start.", "cupid-picker");
                 return 1;
             }
 
+            if (!elsewhere) StartWithWindows.TakeOver();
             ShellMenu.FollowTheme(); // the tray menu too
             using (var tray = new Forms.NotifyIcon())
             {
                 tray.Icon = System.Drawing.SystemIcons.Application;
-                tray.Text = "cupid-evo is running";
+                tray.Text = "cupid-picker is running";
                 var windowsKey = picker.TakeWindowsKey();
                 var useKey = new Forms.MenuItem("Use the Windows key") { Checked = windowsKey != null, Enabled = windowsKey != null };
                 useKey.Click += delegate { windowsKey.Enabled = useKey.Checked = !useKey.Checked; };
@@ -2462,7 +2512,7 @@ static class Program
                 startUp.Click += delegate
                 {
                     try { StartWithWindows.Enabled = !startUp.Checked; }
-                    catch (Exception e) { MessageBox.Show("Could not change it: " + e.Message, "cupid-evo"); }
+                    catch (Exception e) { MessageBox.Show("Could not change it: " + e.Message, "cupid-picker"); }
                 };
                 tray.ContextMenu = new Forms.ContextMenu(new[]
                 {

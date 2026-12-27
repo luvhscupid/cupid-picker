@@ -2,7 +2,7 @@
 *.exe
 *.pdb
 
-# Personal files; cupid-evo keeps them in %LOCALAPPDATA%\cupid-evo, or in the folder given with --data
+# Personal files; cupid-picker keeps them in %LOCALAPPDATA%\cupid-picker, or in the folder given with --data
 launches.txt
 settings.txt
 order.txt

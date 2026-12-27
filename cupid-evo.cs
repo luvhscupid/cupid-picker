@@ -591,6 +591,39 @@ class ShellMenu
         public IntPtr Icon;
     }
 
+    delegate bool EachWindow(IntPtr window, IntPtr data);
+    [StructLayout(LayoutKind.Sequential)] struct Area { public int Left, Top, Right, Bottom; }
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] static extern bool EnumThreadWindows(uint thread, EachWindow each, IntPtr data);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, System.Text.StringBuilder name, int length);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out Area area);
+    [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr window, int what);
+    [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr window, int what, int value);
+    [DllImport("user32.dll")] static extern bool SetLayeredWindowAttributes(IntPtr window, uint key, byte opacity, uint flags);
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr window, int what, ref int value, int size);
+
+    // Makes the open menu and its submenus slightly see-through, with corners as round as Explorer's. Where they are on the screen.
+    public static List<Rect> SeeThrough()
+    {
+        const int extendedStyle = -20, layered = 0x80000, corners = 33;
+        var places = new List<Rect>();
+        EnumThreadWindows(GetCurrentThreadId(), (window, data) =>
+        {
+            var name = new System.Text.StringBuilder(20);
+            GetClassName(window, name, 20);
+            Area area;
+            if (name.ToString() != "#32768" || !IsWindowVisible(window) || !GetWindowRect(window, out area)) return true;
+            int style = GetWindowLong(window, extendedStyle), round = 2;
+            if ((style & layered) == 0) SetWindowLong(window, extendedStyle, style | layered);
+            SetLayeredWindowAttributes(window, 0, 215, 2);
+            DwmSetWindowAttribute(window, corners, ref round, 4); // Windows 10 has no round corners and says no
+            places.Add(new Rect(area.Left, area.Top, area.Right - area.Left, area.Bottom - area.Top));
+            return true;
+        }, IntPtr.Zero);
+        return places;
+    }
+
     // Menus are dark when Windows' apps are.
     public static void FollowTheme()
     {
@@ -698,9 +731,9 @@ class ShellMenu
     // Waits for the user. What was chosen, or null.
     public string Show(IntPtr window, int x, int y)
     {
-        const uint returnChoice = 0x100, rightButtonToo = 2;
+        const uint returnChoice = 0x100, rightButtonToo = 2, noFading = 0x4000; // fading in would end solid, then jump to see-through
         this.x = x; this.y = y;
-        chosen = TrackPopupMenuEx(menu, returnChoice | rightButtonToo, x, y, window, IntPtr.Zero);
+        chosen = TrackPopupMenuEx(menu, returnChoice | rightButtonToo | noFading, x, y, window, IntPtr.Zero);
         return chosen == 0 ? null : VerbOf(chosen);
     }
 
@@ -1170,6 +1203,9 @@ class Picker : Window
     Arrangement order;
     readonly Pins pins;
     ShellMenu menu; // open now
+    readonly Grid scene = new Grid();
+    readonly Canvas frost = new Canvas { IsHitTestVisible = false }; // blurs the picker under the see-through menu
+    List<Rect> frosted = new List<Rect>();
     bool unsaved, dragging;
     AppEntry grabbed;     // pressed or being dragged
     Point pressedAt;
@@ -1241,9 +1277,11 @@ class Picker : Window
         if (RenderCapability.IsPixelShaderVersionSupported(3, 0)) { effect = new GlassEffect(); fade = new FadeEffect(); }
         var clipped = new Canvas { Clip = shape };
         clipped.Children.Add(content);
+        scene.Children.Add(glass);
+        scene.Children.Add(clipped);
         var root = new Grid();
-        root.Children.Add(glass);
-        root.Children.Add(clipped);
+        root.Children.Add(scene);
+        root.Children.Add(frost);
         Content = root;
 
         // Windows' word suggestions would cover the box and swallow the first Esc.
@@ -1346,6 +1384,8 @@ class Picker : Window
             if (open && GetForegroundWindow() == handle) HidePicker(); else ShowPicker();
             handled = true;
         }
+        const int menuWaits = 0x121; // sent each time an open menu has nothing more to do
+        if (menu != null && msg == menuWaits && glass.Effect != null) Frost(ShellMenu.SeeThrough());
         IntPtr result;
         if (menu != null && menu.OnMessage(msg, wParam, lParam, out result)) { handled = true; return result; }
         return IntPtr.Zero;
@@ -1904,6 +1944,30 @@ class Picker : Window
         {
             menu.Close();
             menu = null;
+            Frost(new List<Rect>());
+        }
+    }
+
+    // The see-through menu would show sharp icons and text behind its own; blurred, they read as frosted glass.
+    // shortcut: a menu that reaches past this window shows what is there unblurred, revisit if that looks messy.
+    void Frost(List<Rect> places)
+    {
+        if (places.SequenceEqual(frosted)) return;
+        frosted = places;
+        frost.Children.Clear();
+        const double blur = 24;
+        var room = new Rect(0, 0, Width, Height);
+        foreach (var place in places)
+        {
+            var spot = Rect.Intersect(new Rect(PointFromScreen(place.TopLeft), PointFromScreen(place.BottomRight)), room);
+            if (spot.IsEmpty) continue;
+            var patch = new Grid { Width = Width, Height = Height, Effect = new BlurEffect { Radius = blur } };
+            // Only as much as the blur reaches; the photo of the screen lies below, for where the picker itself is see-through.
+            var wide = Rect.Intersect(Rect.Inflate(spot, blur, blur), room);
+            patch.Children.Add(new Rectangle { Fill = (Brush)effect.GetValue(GlassEffect.BehindProperty) });
+            patch.Children.Add(new Rectangle { Fill = new VisualBrush(scene) { ViewboxUnits = BrushMappingMode.Absolute, Viewbox = room, Stretch = Stretch.Fill } });
+            foreach (UIElement layer in patch.Children) layer.Clip = new RectangleGeometry(wide);
+            frost.Children.Add(new Canvas { Width = Width, Height = Height, Clip = new RectangleGeometry(spot, 8, 8), Children = { patch } });
         }
     }
 

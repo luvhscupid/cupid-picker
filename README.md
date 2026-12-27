@@ -22,7 +22,7 @@ Click the gear next to the search box, press Ctrl+comma, or choose "Settings..."
 Reset moves all four back to the standard; your own order and the favorites stay. Apply (or Enter) keeps the changes, in `%LOCALAPPDATA%\cupid-evo\settings.txt`. Cancel, Esc or closing the picker drops them.
 
 ## Right-click
-Right-clicking an app, or the menu key or Shift+F10 on the chosen one, opens Windows' own menu for it: Run as administrator, Open file location, Uninstall and so on, with "Pin to cupid-evo" among them. It is dark when Windows' apps are. Hold Shift for the extra entries.
+Right-clicking an app, or the menu key or Shift+F10 on the chosen one, opens Windows' own menu for it: Run as administrator, Open file location, Uninstall and so on, with "Pin to cupid-evo" among them. It is dark when Windows' apps are, and slightly see-through unless Windows' transparency is off. Hold Shift for the extra entries.
 Windows decides what is in it, so Store apps have fewer entries. Properties shows the program's file; Store apps have none. A shortcut from Everything gets the full menu of a file, and Delete there deletes the shortcut.
 
 ## Pinned
